@@ -11,6 +11,7 @@ interface CurvedBottomNavProps<T extends string = string> {
   activeId: T;
   onSelect: (id: T) => void;
   ariaLabel?: string;
+  flat?: boolean;
 }
 
 export function CurvedBottomNav<T extends string = string>({
@@ -18,6 +19,7 @@ export function CurvedBottomNav<T extends string = string>({
   activeId,
   onSelect,
   ariaLabel = 'Mobile Bottom Navigation',
+  flat = false,
 }: CurvedBottomNavProps<T>) {
   const count = Math.max(1, items.length);
   const foundIndex = items.findIndex((item) => item.id === activeId);
@@ -35,6 +37,55 @@ export function CurvedBottomNav<T extends string = string>({
           : 'grid-cols-5';
 
   const ActiveIcon = activeItem?.icon;
+
+  if (flat) {
+    return (
+      <nav
+        aria-label={ariaLabel}
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 select-none bg-white dark:bg-[#0B1326] border-t border-neutral-200/90 dark:border-blue-900/90 shadow-[0_-4px_16px_rgba(8,26,75,0.08)]"
+      >
+        <div className={`grid ${gridColsClass} h-[56px] items-stretch`}>
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = item.id === activeItem?.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelect(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className="relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] min-w-[44px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0B2A6F]"
+              >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full bg-[#D92027] dark:bg-[#F5B800]"
+                  />
+                )}
+                <Icon
+                  className={`w-5 h-5 transition-colors ${
+                    active
+                      ? 'text-[#D92027] dark:text-[#F5B800] stroke-[2.2]'
+                      : 'text-neutral-400 dark:text-blue-200/60 stroke-[1.85]'
+                  }`}
+                />
+                <span
+                  className={`text-[10px] leading-none whitespace-nowrap truncate max-w-[92%] px-0.5 transition-colors ${
+                    active
+                      ? 'font-extrabold text-[#D92027] dark:text-[#F5B800]'
+                      : 'font-semibold text-neutral-500 dark:text-blue-200/75'
+                  }`}
+                >
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="bg-white dark:bg-[#0B1326] h-[env(safe-area-inset-bottom)]" />
+      </nav>
+    );
+  }
 
   return (
     <nav

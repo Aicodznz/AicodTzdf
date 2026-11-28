@@ -1179,7 +1179,11 @@ export default function App() {
     };
 
     return (
-      <div className="min-h-screen flex flex-col bg-[#EEF3FA] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100">
+      <div
+        className={`flex flex-col bg-[#EEF3FA] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 ${
+          guestRoute === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+        }`}
+      >
         {/* Tier 1: Deep Navy Utility Bar (scrolls naturally so sticky header stays compact on mobile) */}
         <div className="bg-[#061A4D] text-white border-b border-white/10">
           <div className="w-full px-3 sm:px-6 lg:px-10 h-9 flex items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
@@ -1373,7 +1377,13 @@ export default function App() {
         </header>
 
         {/* Public Page Content — Full-Bleed Edge-to-Edge (with curved mobile bottom nav clearance) */}
-        <main className="flex-1 w-full min-w-0 p-0 pb-[74px] lg:pb-0">
+        <main
+          className={`flex-1 w-full min-w-0 p-0 ${
+            guestRoute === 'stations'
+              ? 'min-h-0 flex flex-col pb-0'
+              : 'pb-[74px] lg:pb-0'
+          }`}
+        >
           {guestRoute === 'home' ? (
             <HomeDashboard
               lang={lang}
@@ -1495,7 +1505,11 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#F4F7FB] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 flex flex-col">
+    <div
+      className={`overflow-x-hidden bg-[#F4F7FB] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 flex flex-col ${
+        route === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       <div className="flex flex-1 min-h-0">
         {/* Desktop Collapsible Sidebar (260px expanded <-> 76px compact icon rail) */}
         <aside
@@ -1774,7 +1788,7 @@ export default function App() {
 
         {/* Main Viewport Column */}
         <div
-          className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
+          className={`flex-1 flex flex-col min-w-0 min-h-0 transition-all duration-200 ${
             sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-[260px]'
           }`}
         >
@@ -2085,9 +2099,11 @@ export default function App() {
           {/* Main Content Container */}
           <main
             className={`flex-1 w-full mx-auto min-w-0 ${
-              route === 'stations' || route === 'home'
-                ? 'p-0 pb-[74px] lg:p-0 lg:pb-0 max-w-none'
-                : 'max-w-7xl p-2.5 sm:p-5 lg:p-7 pb-[82px] lg:pb-8'
+              route === 'stations'
+                ? 'min-h-0 flex flex-col p-0 pb-0 max-w-none'
+                : route === 'home'
+                  ? 'p-0 pb-[74px] lg:p-0 lg:pb-0 max-w-none'
+                  : 'max-w-7xl p-2.5 sm:p-5 lg:p-7 pb-[82px] lg:pb-8'
             }`}
           >
             {route === 'home' && (effectiveRole === 'customer' || effectiveRole === 'admin') && (

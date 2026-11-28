@@ -89,6 +89,7 @@ interface StationsMapModuleProps {
   googleMapsApiKey: string;
   canManageStations?: boolean;
   onOrderAtStation: (station: Station, orderKind?: 'gas' | 'fuel') => void;
+  on3DModeChange?: (is3d: boolean) => void;
 }
 
 interface DiscoveredPlace {
@@ -359,6 +360,7 @@ function StationsMapWorkspace({
   orders = [],
   canManageStations = false,
   onOrderAtStation,
+  on3DModeChange,
 }: Omit<StationsMapModuleProps, 'googleMapsApiKey'>) {
   const [mapInstance, setMapInstance] = useState<GoogleMapInstance>(null);
   const map3dRef = useRef<Map3DRef | null>(null);
@@ -533,6 +535,16 @@ function StationsMapWorkspace({
   const polylinesRef = useRef<MapPolyline[]>([]);
 
   const isNative3DActive = viewMode === '3d' && supportsWebGL2;
+
+  useEffect(() => {
+    on3DModeChange?.(isNative3DActive);
+  }, [isNative3DActive, on3DModeChange]);
+
+  useEffect(() => {
+    return () => {
+      on3DModeChange?.(false);
+    };
+  }, [on3DModeChange]);
 
   const hasAnyGisOverlay =
     showGisLayer ||
@@ -1045,68 +1057,67 @@ function StationsMapWorkspace({
   );
 
   const toggle3DMode = useCallback(() => {
-    setViewMode((prev) => {
-      const next = prev === '2d' ? '3d' : '2d';
-      if (next === '3d') {
-        setSplitMode(false);
-        const center2d = mapInstance?.getCenter();
-        const anchorLat =
-          center2d?.lat() ??
-          selectedStation?.lat ??
-          selectedPlace?.lat ??
-          DEFAULT_CENTER.lat;
-        const anchorLng =
-          center2d?.lng() ??
-          selectedStation?.lng ??
-          selectedPlace?.lng ??
-          DEFAULT_CENTER.lng;
-        const currentZoom = Math.max(mapInstance?.getZoom() ?? 12, 10);
-        const cosLat = Math.max(0.2, Math.cos((anchorLat * Math.PI) / 180));
-        const computedRange = Math.min(
-          Math.max(
-            Math.round(((40075016 * cosLat) / Math.pow(2, currentZoom)) * 1.4),
-            1200
-          ),
-          45000
+    const next = viewMode === '2d' ? '3d' : '2d';
+    if (next === '3d') {
+      setSplitMode(false);
+      const center2d = mapInstance?.getCenter();
+      const anchorLat =
+        center2d?.lat() ??
+        selectedStation?.lat ??
+        selectedPlace?.lat ??
+        DEFAULT_CENTER.lat;
+      const anchorLng =
+        center2d?.lng() ??
+        selectedStation?.lng ??
+        selectedPlace?.lng ??
+        DEFAULT_CENTER.lng;
+      const currentZoom = Math.max(mapInstance?.getZoom() ?? 12, 10);
+      const cosLat = Math.max(0.2, Math.cos((anchorLat * Math.PI) / 180));
+      const computedRange = Math.min(
+        Math.max(
+          Math.round(((40075016 * cosLat) / Math.pow(2, currentZoom)) * 1.4),
+          1200
+        ),
+        45000
+      );
+      setMap3dCamera((cam) => ({
+        ...cam,
+        center: { lat: anchorLat, lng: anchorLng, altitude: 80 },
+        range: computedRange,
+        tilt: 60,
+      }));
+      if (!supportsWebGL2) {
+        setPlacesNotice(
+          lang === 'sw'
+            ? 'Kivinjari hakina WebGL2 kamili; tunaonyesha ramani ya 3D mbadala (tilted view).'
+            : 'WebGL2 is unavailable on this browser; showing tilted 3D fallback view.'
         );
-        setMap3dCamera((cam) => ({
-          ...cam,
-          center: { lat: anchorLat, lng: anchorLng, altitude: 80 },
-          range: computedRange,
-          tilt: 60,
-        }));
-        if (!supportsWebGL2) {
-          setPlacesNotice(
-            lang === 'sw'
-              ? 'Kivinjari hakina WebGL2 kamili; tunaonyesha ramani ya 3D mbadala (tilted view).'
-              : 'WebGL2 is unavailable on this browser; showing tilted 3D fallback view.'
-          );
-        }
-      } else {
-        const cosLat = Math.max(
-          0.2,
-          Math.cos((map3dCamera.center.lat * Math.PI) / 180)
-        );
-        const approxZoom = Math.min(
-          Math.max(
-            Math.round(
-              Math.log2((40075016 * cosLat) / Math.max(map3dCamera.range / 1.4, 300))
-            ),
-            5
-          ),
-          18
-        );
-        setSynced2DView({
-          center: {
-            lat: map3dCamera.center.lat,
-            lng: map3dCamera.center.lng,
-          },
-          zoom: approxZoom,
-        });
       }
-      return next;
-    });
+    } else {
+      const cosLat = Math.max(
+        0.2,
+        Math.cos((map3dCamera.center.lat * Math.PI) / 180)
+      );
+      const approxZoom = Math.min(
+        Math.max(
+          Math.round(
+            Math.log2((40075016 * cosLat) / Math.max(map3dCamera.range / 1.4, 300))
+          ),
+          5
+        ),
+        18
+      );
+      setSynced2DView({
+        center: {
+          lat: map3dCamera.center.lat,
+          lng: map3dCamera.center.lng,
+        },
+        zoom: approxZoom,
+      });
+    }
+    setViewMode(next);
   }, [
+    viewMode,
     mapInstance,
     selectedStation,
     selectedPlace,
@@ -2621,7 +2632,7 @@ function StationsMapWorkspace({
   };
 
   return (
-    <div className="w-full h-full">
+    <div className="w-full flex-1 min-h-0 flex flex-col">
       {/* Hidden GeoJSON / CSV / KML spatial file upload input */}
       <input
         ref={geojsonInputRef}
@@ -2632,13 +2643,17 @@ function StationsMapWorkspace({
       />
 
       {/* Full-Viewport Maps Workspace */}
-      <div className="w-full">
+      <div className="w-full flex-1 min-h-0 flex flex-col">
         {/* Interactive Full-Viewport Map (2D or 3D Extruded Buildings) */}
         <div
           className={
             isFullscreen
-              ? 'fixed inset-0 z-50 w-screen h-dvh bg-neutral-100 dark:bg-[#091022] overflow-hidden'
-              : 'w-full min-w-0 bg-neutral-100 dark:bg-[#091022] h-[calc(100dvh-9.5rem)] min-h-[420px] lg:h-[calc(100dvh-4rem)] relative overflow-hidden'
+              ? 'fixed inset-0 z-[60] w-screen h-dvh bg-[#05070B] overflow-hidden'
+              : `w-full min-w-0 ${
+                  isNative3DActive
+                    ? 'bg-[#05070B]'
+                    : 'bg-neutral-100 dark:bg-[#091022]'
+                } flex-1 min-h-[320px] lg:flex-none lg:h-[calc(100dvh-4rem)] relative overflow-hidden`
           }
         >
           {isNative3DActive ? (
@@ -4251,7 +4266,11 @@ function StationsMapWorkspace({
 
           {/* Mobile Compact Bottom Card (single unified card with photo, full scrollable details & close button) */}
           {activeTarget && !mobileListOpen && (
-            <div className="lg:hidden absolute bottom-8 inset-x-2.5 z-20 rounded-2xl bg-white/95 dark:bg-[#0E172E]/95 backdrop-blur-md border border-neutral-200 dark:border-blue-900 shadow-2xl overflow-hidden flex flex-col max-h-[40dvh]">
+            <div
+              className={`lg:hidden absolute ${
+                isFullscreen ? 'bottom-6' : 'bottom-[82px]'
+              } inset-x-2.5 z-20 rounded-2xl bg-white/95 dark:bg-[#0E172E]/95 backdrop-blur-md border border-neutral-200 dark:border-blue-900 shadow-2xl overflow-hidden flex flex-col max-h-[40dvh]`}
+            >
               {/* Compact Header */}
               <div className="px-2.5 pt-2 pb-1.5 flex items-start gap-2.5 shrink-0">
                 {activeTarget.kind === 'place' && activeTarget.photoUrl ? (
@@ -5694,6 +5713,7 @@ export function StationsMapModule({
   googleMapsApiKey,
   canManageStations = false,
   onOrderAtStation,
+  on3DModeChange,
 }: StationsMapModuleProps) {
   const [selectedFallback, setSelectedFallback] = useState<Station | null>(
     stations[0] || null
@@ -5777,6 +5797,7 @@ export function StationsMapModule({
         orders={orders}
         canManageStations={canManageStations}
         onOrderAtStation={onOrderAtStation}
+        on3DModeChange={on3DModeChange}
       />
     </APIProvider>
   );
