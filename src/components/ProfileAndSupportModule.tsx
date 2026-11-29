@@ -393,7 +393,7 @@ export function ProfileAndSupportModule({
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm text-neutral-900 dark:text-white"
             />
           </div>
           <div>
@@ -405,7 +405,7 @@ export function ProfileAndSupportModule({
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+255 712 345 678"
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm text-neutral-900 dark:text-white"
             />
           </div>
           {(effectiveRole === 'customer' || effectiveRole === 'admin') && (
@@ -418,7 +418,7 @@ export function ProfileAndSupportModule({
                 value={vehiclePlate}
                 onChange={(e) => setVehiclePlate(e.target.value)}
                 placeholder="T 123 ABC"
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm font-mono-num uppercase"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm text-neutral-900 dark:text-white font-mono-num uppercase"
               />
             </div>
           )}
@@ -456,7 +456,7 @@ export function ProfileAndSupportModule({
               value={addrForm.label}
               onChange={(e) => setAddrForm({ ...addrForm, label: e.target.value })}
               placeholder="Label (Nyumbani / Ofisini)"
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
             />
             <input
               type="text"
@@ -464,20 +464,20 @@ export function ProfileAndSupportModule({
               value={addrForm.street}
               onChange={(e) => setAddrForm({ ...addrForm, street: e.target.value })}
               placeholder="Mtaa / Nyumba (e.g. Sinza Mori, Plot 42)"
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
             />
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
                 value={addrForm.city}
                 onChange={(e) => setAddrForm({ ...addrForm, city: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
               />
               <input
                 type="text"
                 value={addrForm.region}
                 onChange={(e) => setAddrForm({ ...addrForm, region: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
               />
             </div>
             <button

@@ -19,6 +19,7 @@ import {
   createHomepageSlide,
   deleteHomepageSlide,
   isValidSlideImageSource,
+  normalizeSlideImageInput,
   swapHomepageSlideOrder,
   updateHomepageSlide,
 } from '../lib/firestoreActions';
@@ -26,6 +27,42 @@ import type { HomepageSlide, Language } from '../types/oilcom';
 
 export const DEFAULT_HERO_TANKER_PHOTO =
   '/assets/aistudio/WhatsApp_Image_2026-11-21_at_11.41.08_PM__1__e4bdacfd.jpeg';
+
+export const DEFAULT_STATION_FORECOURT_PHOTO =
+  '/assets/oilcom-station-forecourt.jpg';
+
+export const DEFAULT_OGAS_SHOWCASE_PHOTO =
+  '/assets/oilcom-ogas-showcase.jpg';
+
+export const DEFAULT_HERO_SLIDES: HomepageSlide[] = [
+  {
+    id: 'default-station',
+    title: 'Vituo vya OILCOM Tanzania',
+    caption: 'Super Petrol · Diesel · Huduma ya Saa 24',
+    imageUrl: DEFAULT_STATION_FORECOURT_PHOTO,
+    sortOrder: 0,
+    active: true,
+    createdBy: 'system',
+  },
+  {
+    id: 'default-tanker',
+    title: 'Usambazaji wa Uhakika',
+    caption: 'Mafuta Safi · Usafirishaji Kote Nchini',
+    imageUrl: DEFAULT_HERO_TANKER_PHOTO,
+    sortOrder: 10,
+    active: true,
+    createdBy: 'system',
+  },
+  {
+    id: 'default-ogas',
+    title: 'O-GAS — Gesi Safi ya Kupikia',
+    caption: 'Mitungi ya 6kg · 15kg · 38kg Nyumbani na Biashara',
+    imageUrl: DEFAULT_OGAS_SHOWCASE_PHOTO,
+    sortOrder: 20,
+    active: true,
+    createdBy: 'system',
+  },
+];
 
 interface HomepageSlidesManagerProps {
   lang: Language;
@@ -39,6 +76,7 @@ export function HomepageSlidesManager({
   compact = false,
 }: HomepageSlidesManagerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
   const [linkCaption, setLinkCaption] = useState('');
@@ -46,6 +84,7 @@ export function HomepageSlidesManager({
 
   const [uploadingState, setUploadingState] = useState<string | null>(null);
   const [savingLink, setSavingLink] = useState(false);
+  const [seedingDefaults, setSeedingDefaults] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -55,6 +94,8 @@ export function HomepageSlidesManager({
   const [editTitle, setEditTitle] = useState('');
   const [editCaption, setEditCaption] = useState('');
   const [editUrl, setEditUrl] = useState('');
+  const [editUploadedDataUrl, setEditUploadedDataUrl] = useState('');
+  const [editUploading, setEditUploading] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -135,7 +176,7 @@ export function HomepageSlidesManager({
   const handleAddLink = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg(null);
-    const trimmed = linkUrl.trim();
+    const trimmed = normalizeSlideImageInput(linkUrl);
     if (!isValidSlideImageSource(trimmed)) {
       setStatusMsg({
         type: 'err',
@@ -182,12 +223,93 @@ export function HomepageSlidesManager({
     }
   };
 
+  const handleImportDefaults = async (editSlotIndex?: number) => {
+    setSeedingDefaults(true);
+    setStatusMsg(null);
+    try {
+      const createdIds: string[] = [];
+      for (const s of DEFAULT_HERO_SLIDES) {
+        const localizedTitle =
+          lang === 'en'
+            ? s.id === 'default-station'
+              ? 'OILCOM Tanzania Service Stations'
+              : s.id === 'default-tanker'
+                ? 'Nationwide Energy Logistics'
+                : 'O-GAS — Clean Cooking Gas'
+            : s.title;
+        const localizedCaption =
+          lang === 'en'
+            ? s.id === 'default-station'
+              ? 'Super Petrol · Diesel · 24/7 Modern Forecourts'
+              : s.id === 'default-tanker'
+                ? 'Certified Fuels · Safe Fleet Delivery'
+                : '6kg · 15kg · 38kg Home & Commercial Delivery'
+            : s.caption;
+        const id = await createHomepageSlide({
+          imageUrl: s.imageUrl,
+          title: localizedTitle,
+          caption: localizedCaption,
+          sortOrder: s.sortOrder,
+          active: true,
+        });
+        createdIds.push(id);
+      }
+
+      if (typeof editSlotIndex === 'number' && createdIds[editSlotIndex]) {
+        const chosen = DEFAULT_HERO_SLIDES[editSlotIndex];
+        setEditingId(createdIds[editSlotIndex]);
+        setEditTitle(chosen.title || '');
+        setEditCaption(chosen.caption || '');
+        setEditUrl(chosen.imageUrl);
+        setEditUploadedDataUrl('');
+      }
+
+      setStatusMsg({
+        type: 'ok',
+        text:
+          lang === 'sw'
+            ? 'Picha 3 za asili zimepakuliwa kwenye orodha. Sasa unaweza kubadilisha yoyote kwa kupakia au kuweka linki.'
+            : '3 default slides loaded into the editor. You can now replace or reorder any of them.',
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to load default slides.',
+      });
+    } finally {
+      setSeedingDefaults(false);
+    }
+  };
+
   const startEdit = (slide: HomepageSlide) => {
     setEditingId(slide.id);
     setEditTitle(slide.title || '');
     setEditCaption(slide.caption || '');
     setEditUrl(slide.imageUrl.startsWith('data:') ? '' : slide.imageUrl);
+    setEditUploadedDataUrl('');
     setStatusMsg(null);
+  };
+
+  const handleEditFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setEditUploading(true);
+    setStatusMsg(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setEditUploadedDataUrl(compressed);
+      setEditUrl('');
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Imeshindwa kupakia picha mpya.',
+      });
+    } finally {
+      setEditUploading(false);
+      if (editFileInputRef.current) {
+        editFileInputRef.current.value = '';
+      }
+    }
   };
 
   const saveEdit = async (slide: HomepageSlide) => {
@@ -202,11 +324,22 @@ export function HomepageSlidesManager({
         title: editTitle,
         caption: editCaption,
       };
-      if (!slide.imageUrl.startsWith('data:') && editUrl.trim()) {
-        patch.imageUrl = editUrl.trim();
+      if (editUploadedDataUrl) {
+        patch.imageUrl = editUploadedDataUrl;
+      } else if (editUrl.trim()) {
+        const normalized = normalizeSlideImageInput(editUrl);
+        if (!isValidSlideImageSource(normalized)) {
+          throw new Error(
+            lang === 'sw'
+              ? 'Weka linki sahihi ya picha (https://...) au pakia faili.'
+              : 'Enter a valid image URL (https://...) or upload a file.'
+          );
+        }
+        patch.imageUrl = normalized;
       }
       await updateHomepageSlide(slide.id, patch);
       setEditingId(null);
+      setEditUploadedDataUrl('');
       setStatusMsg({
         type: 'ok',
         text: lang === 'sw' ? 'Mabadiliko yamehifadhiwa.' : 'Slide updated.',
@@ -293,7 +426,8 @@ export function HomepageSlidesManager({
     }
   };
 
-  const linkValid = isValidSlideImageSource(linkUrl.trim());
+  const normalizedLinkUrl = normalizeSlideImageInput(linkUrl);
+  const linkValid = isValidSlideImageSource(normalizedLinkUrl);
 
   return (
     <div className="space-y-4">
@@ -431,7 +565,7 @@ export function HomepageSlidesManager({
                 setLinkPreviewError(false);
               }}
               placeholder="https://example.com/oilcom-station.jpg"
-              className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#0E172E] text-xs"
+              className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-white text-xs"
             />
           </div>
 
@@ -442,7 +576,7 @@ export function HomepageSlidesManager({
               onChange={(e) => setLinkTitle(e.target.value)}
               maxLength={120}
               placeholder={lang === 'sw' ? 'Kichwa (hiari)' : 'Title (optional)'}
-              className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#0E172E] text-xs"
+              className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-white text-xs"
             />
             <input
               type="text"
@@ -450,7 +584,7 @@ export function HomepageSlidesManager({
               onChange={(e) => setLinkCaption(e.target.value)}
               maxLength={200}
               placeholder={lang === 'sw' ? 'Maelezo mafupi (hiari)' : 'Caption (optional)'}
-              className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#0E172E] text-xs"
+              className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-white text-xs"
             />
           </div>
 
@@ -458,7 +592,7 @@ export function HomepageSlidesManager({
             <div className="rounded-lg overflow-hidden border border-neutral-200 dark:border-blue-900 bg-black/5 h-24 relative flex items-center justify-center">
               {!linkPreviewError ? (
                 <img
-                  src={linkUrl.trim()}
+                  src={normalizedLinkUrl}
                   alt="Preview"
                   referrerPolicy="no-referrer"
                   onError={() => setLinkPreviewError(true)}
@@ -508,23 +642,62 @@ export function HomepageSlidesManager({
         </div>
 
         {sortedSlides.length === 0 ? (
-          <div className="rounded-xl border border-neutral-200 dark:border-blue-950 p-3 flex items-center gap-3 bg-neutral-50 dark:bg-[#091022]">
-            <img
-              src={DEFAULT_HERO_TANKER_PHOTO}
-              alt="Default OILCOM Tanker"
-              className="w-20 h-14 rounded-lg object-cover shrink-0 border border-neutral-200 dark:border-blue-900"
-            />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-neutral-900 dark:text-white">
+          <div className="space-y-2.5">
+            <div className="rounded-xl border border-neutral-200 dark:border-blue-950 p-3 flex flex-wrap items-center justify-between gap-2 bg-neutral-50 dark:bg-[#091022]">
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-300">
                 {lang === 'sw'
-                  ? 'Picha ya Asili ya OILCOM Inatumika'
-                  : 'Default OILCOM Banner Active'}
+                  ? 'Picha 3 za asili za OILCOM zinaonekana sasa (1/3 - 3/3). Pakia picha au weka linki hapo juu, au hariri mojawapo hapa chini:'
+                  : 'All 3 default OILCOM slides are currently active (1/3 - 3/3). Upload or paste a link above, or customize one below:'}
               </p>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                {lang === 'sw'
-                  ? 'Pakia picha au weka linki hapo juu ili kuibadilisha au kuunda slideshow.'
-                  : 'Upload photos or paste a link above to replace it or build a multi-photo slideshow.'}
-              </p>
+              <button
+                type="button"
+                disabled={seedingDefaults}
+                onClick={() => handleImportDefaults()}
+                className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] hover:bg-[#092259] text-white text-[11px] font-bold cursor-pointer disabled:opacity-60 shrink-0"
+              >
+                {seedingDefaults
+                  ? lang === 'sw'
+                    ? 'Inapakia...'
+                    : 'Loading...'
+                  : lang === 'sw'
+                    ? 'Nakili Picha 3 za Asili Ili Kuhariri'
+                    : 'Customize 3 Default Slides'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {DEFAULT_HERO_SLIDES.map((defSlide, idx) => (
+                <div
+                  key={defSlide.id}
+                  className="rounded-xl border border-neutral-200 dark:border-blue-950 bg-white dark:bg-[#091022] overflow-hidden flex flex-col"
+                >
+                  <div className="relative h-24 bg-neutral-200 dark:bg-blue-950">
+                    <img
+                      src={defSlide.imageUrl}
+                      alt={defSlide.title || `Default ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white font-mono-num text-[10px] font-bold">
+                      {idx + 1}/3
+                    </span>
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#F5B800] text-[#071A4A] text-[10px] font-bold">
+                      {lang === 'sw' ? 'Asili' : 'Default'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-neutral-900 dark:text-white truncate">
+                      {defSlide.title}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={seedingDefaults}
+                      onClick={() => handleImportDefaults(idx)}
+                      className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-blue-900 hover:border-[#0B2A6F] text-[11px] font-bold text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer shrink-0"
+                    >
+                      {lang === 'sw' ? 'Badilisha' : 'Replace'}
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         ) : (
@@ -532,6 +705,12 @@ export function HomepageSlidesManager({
             {sortedSlides.map((slide, idx) => {
               const isEditing = editingId === slide.id;
               const isBusy = busyId === slide.id;
+              const previewSrc = isEditing
+                ? editUploadedDataUrl ||
+                  (isValidSlideImageSource(editUrl)
+                    ? normalizeSlideImageInput(editUrl)
+                    : slide.imageUrl)
+                : slide.imageUrl;
 
               return (
                 <div
@@ -545,7 +724,7 @@ export function HomepageSlidesManager({
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                     <div className="relative w-full sm:w-28 h-28 sm:h-16 rounded-lg overflow-hidden bg-neutral-200 dark:bg-blue-950 shrink-0">
                       <img
-                        src={slide.imageUrl}
+                        src={previewSrc}
                         alt={slide.title || `Slide ${idx + 1}`}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -564,7 +743,7 @@ export function HomepageSlidesManager({
                             onChange={(e) => setEditTitle(e.target.value)}
                             maxLength={120}
                             placeholder={lang === 'sw' ? 'Kichwa' : 'Title'}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-blue-800 bg-white dark:bg-[#0E172E] text-xs"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-blue-800 bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-white text-xs"
                           />
                           <input
                             type="text"
@@ -572,22 +751,57 @@ export function HomepageSlidesManager({
                             onChange={(e) => setEditCaption(e.target.value)}
                             maxLength={200}
                             placeholder={lang === 'sw' ? 'Maelezo mafupi' : 'Caption'}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-blue-800 bg-white dark:bg-[#0E172E] text-xs"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-blue-800 bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-white text-xs"
                           />
                         </div>
-                        {!slide.imageUrl.startsWith('data:') && (
+                        <div className="flex flex-col sm:flex-row gap-2">
                           <input
                             type="url"
                             value={editUrl}
-                            onChange={(e) => setEditUrl(e.target.value)}
-                            placeholder="https://..."
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-blue-800 bg-white dark:bg-[#0E172E] text-xs"
+                            onChange={(e) => {
+                              setEditUrl(e.target.value);
+                              if (e.target.value.trim()) setEditUploadedDataUrl('');
+                            }}
+                            placeholder={
+                              lang === 'sw'
+                                ? 'Weka linki mpya ya picha (https://...)'
+                                : 'Paste replacement image URL (https://...)'
+                            }
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-blue-800 bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-white text-xs"
                           />
-                        )}
+                          <input
+                            ref={editFileInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleEditFileSelected}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            disabled={editUploading}
+                            onClick={() => editFileInputRef.current?.click()}
+                            className="px-3 py-1.5 rounded-lg border border-[#0B2A6F]/40 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-[#0B2A6F] dark:text-[#F5B800] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>
+                              {editUploading
+                                ? lang === 'sw'
+                                  ? 'Inapakia...'
+                                  : 'Uploading...'
+                                : editUploadedDataUrl
+                                  ? lang === 'sw'
+                                    ? 'Picha Imepakiwa ✓'
+                                    : 'New File Ready ✓'
+                                  : lang === 'sw'
+                                    ? 'Au Pakia Picha'
+                                    : 'Or Upload Photo'}
+                            </span>
+                          </button>
+                        </div>
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || editUploading}
                             onClick={() => saveEdit(slide)}
                             className="px-3 py-1 rounded-lg bg-[#0B2A6F] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                           >
@@ -596,7 +810,10 @@ export function HomepageSlidesManager({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setEditingId(null)}
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditUploadedDataUrl('');
+                            }}
                             className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-blue-800 text-xs font-semibold cursor-pointer"
                           >
                             {lang === 'sw' ? 'Ghairi' : 'Cancel'}

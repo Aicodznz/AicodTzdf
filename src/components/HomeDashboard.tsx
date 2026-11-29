@@ -10,6 +10,7 @@ import {
   Fuel,
   Handshake,
   ImagePlus,
+  Link2,
   Mail,
   MapPin,
   Megaphone,
@@ -18,6 +19,7 @@ import {
   Store,
   Target,
   Truck,
+  Upload,
   X,
 } from 'lucide-react';
 import { t } from '../i18n/translations';
@@ -34,7 +36,9 @@ import type {
   UserRole,
 } from '../types/oilcom';
 import {
+  DEFAULT_HERO_SLIDES,
   DEFAULT_HERO_TANKER_PHOTO,
+  DEFAULT_OGAS_SHOWCASE_PHOTO,
   HomepageSlidesManagerModal,
 } from './HomepageSlidesManager';
 import {
@@ -86,17 +90,25 @@ export function HomeDashboard({
         return a.id.localeCompare(b.id);
       });
     if (active.length > 0) return active;
-    return [
-      {
-        id: 'default-hero',
-        title: lang === 'sw' ? 'Usambazaji wa Uhakika' : 'Nationwide Distribution',
-        caption: 'Petrol · Diesel · Kerosene · LPG',
-        imageUrl: DEFAULT_HERO_TANKER_PHOTO,
-        sortOrder: 0,
-        active: true,
-        createdBy: 'system',
-      } satisfies HomepageSlide,
-    ];
+    return DEFAULT_HERO_SLIDES.map((s) =>
+      lang === 'en'
+        ? {
+            ...s,
+            title:
+              s.id === 'default-station'
+                ? 'OILCOM Tanzania Service Stations'
+                : s.id === 'default-tanker'
+                  ? 'Nationwide Energy Logistics'
+                  : 'O-GAS — Clean Cooking Gas',
+            caption:
+              s.id === 'default-station'
+                ? 'Super Petrol · Diesel · 24/7 Modern Forecourts'
+                : s.id === 'default-tanker'
+                  ? 'Certified Fuels · Safe Fleet Delivery'
+                  : '6kg · 15kg · 38kg Home & Commercial Delivery',
+          }
+        : s
+    );
   }, [homepageSlides, lang]);
 
   useEffect(() => {
@@ -146,11 +158,11 @@ export function HomeDashboard({
         ? [
             {
               title: 'OILCOM inazindua mtandao mpana wa vituo kote Tanzania.',
-              detail: 'Karibu ujaze mafuta safi au upate OILCOM Gas kwa huduma bora zaidi.',
+              detail: 'Karibu ujaze mafuta safi au upate O-GAS kwa huduma bora zaidi.',
               route: 'stations' as AppRoute,
             },
             {
-              title: 'Agiza Mitungi ya OILCOM Gas Nyumbani',
+              title: 'Agiza Mitungi ya O-GAS Nyumbani',
               detail: 'Mitungi ya 6kg, 15kg na 38kg inapatikana mtandaoni kwa ufuatiliaji mubashara.',
               route: 'gas' as AppRoute,
             },
@@ -163,12 +175,12 @@ export function HomeDashboard({
         : [
             {
               title: 'Explore verified OILCOM Stations nationwide on 2D & 3D Maps.',
-              detail: 'Real-time turn-by-turn navigation to fuel and OILCOM Gas hubs.',
+              detail: 'Real-time turn-by-turn navigation to fuel and O-GAS hubs.',
               route: 'stations' as AppRoute,
             },
             {
-              title: 'Fast OILCOM Gas Cylinder Delivery',
-              detail: 'Order 6kg, 15kg, or 38kg LPG cylinders online with live order status.',
+              title: 'Fast O-GAS Cylinder Delivery',
+              detail: 'Order 6kg, 15kg, or 38kg O-GAS cylinders online with live order status.',
               route: 'gas' as AppRoute,
             },
             {
@@ -201,7 +213,7 @@ export function HomeDashboard({
     {
       route: 'fuel',
       title: lang === 'sw' ? 'Huduma za Mafuta' : 'Fuel Services',
-      subtitle: 'Petrol, Diesel & LPG',
+      subtitle: 'Petrol, Diesel & O-GAS',
       icon: <Fuel className="w-5 h-5 text-white" />,
       accentClass: 'bg-[#D92027]',
     },
@@ -396,7 +408,7 @@ export function HomeDashboard({
                       {t(lang, 'helloCustomer')}, {firstName}
                     </p>
                     <p className="text-[11px] text-[#F5B800] font-mono-num truncate">
-                      {rewards?.customerCode || 'OILCOM'} · {points.toLocaleString('en-US')} pts
+                      {rewards?.customerCode || 'OILCOM'} · {points.toLocaleString('en-US')} pts · {rewards?.tier || 'Bronze'}
                     </p>
                   </div>
                 </div>
@@ -453,8 +465,10 @@ export function HomeDashboard({
                     onClick={() => setSlidesModalOpen(true)}
                     className="px-3.5 py-1.5 rounded-full bg-[#F5B800] hover:bg-[#e5aa00] text-[#071A4A] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
                   >
-                    <ImagePlus className="w-3.5 h-3.5" />
-                    <span>{lang === 'sw' ? 'Badilisha Picha' : 'Change Photo(s)'}</span>
+                    <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {lang === 'sw' ? 'Weka Picha / Linki' : 'Upload / Link Photo'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -497,7 +511,7 @@ export function HomeDashboard({
               <p className="text-xs sm:text-[15px] italic text-blue-50/95 max-w-md leading-relaxed">
                 {lang === 'sw'
                   ? 'Tunaweka nishati karibu nawe, kila wakati, mahali popote.'
-                  : 'Putting clean fuel, OILCOM LPG, and certified stations near you anytime, anywhere.'}
+                  : 'Putting clean fuel, O-GAS cylinders, and certified stations near you anytime, anywhere.'}
               </p>
             </div>
 
@@ -524,21 +538,49 @@ export function HomeDashboard({
           </div>
 
           {/* Mobile Crisp 16:9 Showcase Photo Frame (Prevents Cropped Pillar Zoom Behind Text) */}
-          {activeSlide && !heroImgFailed && (
+          {activeSlide && (!heroImgFailed || effectiveRole === 'admin') && (
             <div className="sm:hidden relative rounded-2xl overflow-hidden border border-white/25 shadow-xl aspect-[16/9] bg-[#061A4D]">
-              <img
-                key={`mobile-${activeSlide.id}`}
-                src={activeSlide.imageUrl}
-                alt={
-                  activeSlide.title ||
-                  'OILCOM Fuel Station and Tanker Fleet — Energy for a Better Tomorrow'
-                }
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setFailedUrls((prev) => ({ ...prev, [activeSlide.imageUrl]: true }))
-                }
-                className="w-full h-full object-cover object-center brightness-105 contrast-105 saturate-110"
-              />
+              {!heroImgFailed ? (
+                <img
+                  key={`mobile-${activeSlide.id}`}
+                  src={activeSlide.imageUrl}
+                  alt={
+                    activeSlide.title ||
+                    'OILCOM Fuel Station and Tanker Fleet — Energy for a Better Tomorrow'
+                  }
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setFailedUrls((prev) => ({ ...prev, [activeSlide.imageUrl]: true }))
+                  }
+                  className="w-full h-full object-cover object-center brightness-105 contrast-105 saturate-110"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSlidesModalOpen(true)}
+                  className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-4 text-center text-white/90 cursor-pointer"
+                >
+                  <ImagePlus className="w-6 h-6 text-[#F5B800]" />
+                  <span className="text-xs font-bold">
+                    {lang === 'sw'
+                      ? 'Picha haikufunguka — Bonyeza kuweka picha au linki'
+                      : 'Image failed to load — Tap to upload or paste link'}
+                  </span>
+                </button>
+              )}
+
+              {effectiveRole === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setSlidesModalOpen(true)}
+                  className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1.5 rounded-full bg-[#061A4D]/88 hover:bg-[#0B2A6F] backdrop-blur-md border border-[#F5B800]/75 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <Upload className="w-3 h-3 text-[#F5B800]" />
+                  <Link2 className="w-3 h-3 text-[#F5B800]" />
+                  <span>{lang === 'sw' ? 'Pakia / Linki' : 'Upload / Link'}</span>
+                </button>
+              )}
+
               {heroSlides.length > 1 && (
                 <div className="absolute bottom-2 right-2 flex items-center gap-1 bg-[#061A4D]/80 backdrop-blur-md border border-white/25 rounded-full px-2 py-1">
                   <button
@@ -628,8 +670,8 @@ export function HomeDashboard({
                 </div>
                 <p className="px-4 pt-2.5 text-xs text-neutral-700 dark:text-neutral-200 leading-relaxed">
                   {lang === 'sw'
-                    ? 'OILCOM ni kampuni inayoongoza katika sekta ya nishati Tanzania. Tunatoa mafuta ya hali ya juu, usafirishaji salama na huduma bora kwa wateja wetu.'
-                    : 'OILCOM is a leading energy enterprise across Tanzania, delivering clean automotive fuels, OILCOM LPG gas, and dependable service.'}
+                    ? 'OILCOM ni kampuni inayoongoza katika sekta ya nishati Tanzania. Tunatoa mafuta ya hali ya juu, mitungi ya O-GAS na huduma bora kwa wateja wetu.'
+                    : 'OILCOM is a leading energy enterprise across Tanzania, delivering clean automotive fuels, O-GAS cooking gas, and dependable service.'}
                 </p>
               </div>
 
@@ -648,46 +690,23 @@ export function HomeDashboard({
               </div>
             </div>
 
-            {/* Mobile Key Strengths Strip (Avoids Repeating Identical Tanker Photo When Only 1 Slide Exists) */}
-            {heroSlides.length <= 1 ? (
-              <div className="sm:hidden border-t border-neutral-100 dark:border-blue-950 bg-[#F6F9FE] dark:bg-blue-950/35 px-4 py-2.5 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <p className="font-display font-extrabold text-xs text-[#0B2A6F] dark:text-[#FFD028]">
-                    24/7
-                  </p>
-                  <p className="text-[10px] text-neutral-600 dark:text-neutral-300 leading-tight mt-0.5">
-                    {lang === 'sw' ? 'Huduma Kote' : 'Service'}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-display font-extrabold text-xs text-[#D92027] dark:text-[#FFD028]">
-                    LPG & Fuel
-                  </p>
-                  <p className="text-[10px] text-neutral-600 dark:text-neutral-300 leading-tight mt-0.5">
-                    {lang === 'sw' ? 'Ubora Halisi' : 'Certified'}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-display font-extrabold text-xs text-[#0B2A6F] dark:text-[#FFD028] tabular-nums">
-                    {stations.length}+
-                  </p>
-                  <p className="text-[10px] text-neutral-600 dark:text-neutral-300 leading-tight mt-0.5">
-                    {lang === 'sw' ? 'Vituo Halisi' : 'Stations'}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="sm:hidden relative aspect-[16/9] overflow-hidden border-t border-neutral-100 dark:border-blue-950">
-                <img
-                  src={heroSlides[1].imageUrl}
-                  alt={heroSlides[1].title || 'OILCOM Tanzania'}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover brightness-105 saturate-110"
-                />
-              </div>
-            )}
+            {/* Mobile Showcase Photo inside Kuhusu OILCOM (distinct O-GAS / Tanker image) */}
+            <div className="sm:hidden relative aspect-[16/9] overflow-hidden border-t border-neutral-100 dark:border-blue-950">
+              <img
+                src={
+                  (heroSlides.length > 2
+                    ? heroSlides[2].imageUrl
+                    : heroSlides.length > 1
+                      ? heroSlides[1].imageUrl
+                      : DEFAULT_OGAS_SHOWCASE_PHOTO)
+                }
+                alt="OILCOM O-GAS & Logistics Tanzania"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover brightness-105 saturate-110"
+              />
+            </div>
 
-            {/* Bright Un-Darkened Depot/Tanker Photo Panel on Tablet/Desktop */}
+            {/* Bright Un-Darkened Depot/O-GAS Photo Panel on Tablet/Desktop with Theme-Aware Fade */}
             <div className="hidden sm:block sm:col-span-5 relative sm:min-h-full overflow-hidden">
               <img
                 src={
@@ -699,10 +718,17 @@ export function HomeDashboard({
                 className="w-full h-full object-cover brightness-105 saturate-110"
               />
               <div
-                className="hidden sm:block absolute inset-y-0 left-0 w-10 pointer-events-none"
+                className="hidden sm:block dark:hidden absolute inset-y-0 left-0 w-10 pointer-events-none"
                 style={{
                   background:
                     'linear-gradient(90deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0) 100%)',
+                }}
+              />
+              <div
+                className="hidden dark:sm:block absolute inset-y-0 left-0 w-12 pointer-events-none"
+                style={{
+                  background:
+                    'linear-gradient(90deg, rgba(14,23,46,0.94) 0%, rgba(14,23,46,0) 100%)',
                 }}
               />
             </div>
@@ -1198,8 +1224,8 @@ export function HomeDashboard({
             <div className="p-5 sm:p-6 space-y-4 text-sm text-neutral-700 dark:text-neutral-200 leading-relaxed">
               <p>
                 {lang === 'sw'
-                  ? 'OILCOM Tanzania Limited inaendesha mtandao mpana wa vituo vya mafuta, vituo vya ujazaji na usambazaji wa gesi ya kupikia (OILCOM Gas LPG), vilainishi na usafirishaji wa nishati kote nchini.'
-                  : 'OILCOM Tanzania Limited operates a nationwide network of retail fuel stations, LPG cylinder distribution hubs, lubricants supply, and industrial fleet refueling solutions across Tanzania.'}
+                  ? 'OILCOM Tanzania Limited inaendesha mtandao mpana wa vituo vya mafuta, vituo vya ujazaji na usambazaji wa gesi ya kupikia (O-GAS LPG), vilainishi na usafirishaji wa nishati kote nchini.'
+                  : 'OILCOM Tanzania Limited operates a nationwide network of retail fuel stations, O-GAS cylinder distribution hubs, lubricants supply, and industrial fleet refueling solutions across Tanzania.'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-blue-950/40 border border-neutral-200 dark:border-blue-900">
@@ -1207,7 +1233,7 @@ export function HomeDashboard({
                     {lang === 'sw' ? 'Bidhaa Kuu' : 'Core Products'}
                   </p>
                   <p className="text-neutral-600 dark:text-neutral-300">
-                    Super Petrol, Automotive Diesel, Kerosene, OILCOM LPG (6kg, 15kg, 38kg), na Vilainishi.
+                    Super Petrol, Automotive Diesel, Kerosene, O-GAS (6kg, 15kg, 38kg), na Vilainishi.
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-blue-950/40 border border-neutral-200 dark:border-blue-900">

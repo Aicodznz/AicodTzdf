@@ -343,14 +343,14 @@ export function AgentPortalModule({
                 value={driverName}
                 onChange={(e) => setDriverName(e.target.value)}
                 placeholder="Driver Name"
-                className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
               />
               <input
                 type="text"
                 value={vehiclePlate}
                 onChange={(e) => setVehiclePlate(e.target.value)}
                 placeholder="Vehicle Plate"
-                className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
               />
               <input
                 type="number"
@@ -359,7 +359,7 @@ export function AgentPortalModule({
                 value={etaMinutes}
                 onChange={(e) => setEtaMinutes(Number(e.target.value))}
                 placeholder="ETA min"
-                className="w-full sm:w-24 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                className="w-full sm:w-24 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
               />
             </div>
           </div>
@@ -458,7 +458,7 @@ export function AgentPortalModule({
             <select
               value={stockProdId || gasProducts[0]?.id || ''}
               onChange={(e) => setStockProdId(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+              className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
             >
               {gasProducts.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -471,14 +471,14 @@ export function AgentPortalModule({
                 type="number"
                 value={stockDelta}
                 onChange={(e) => setStockDelta(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
               />
               <input
                 type="text"
                 value={stockNote}
                 onChange={(e) => setStockNote(e.target.value)}
                 placeholder="Note"
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
               />
             </div>
             <button
@@ -561,7 +561,7 @@ export function AgentPortalModule({
             value={qrInput}
             onChange={(e) => setQrInput(e.target.value)}
             placeholder="OILCOM-QR:eyJ2Ijox..."
-            className="w-full p-3 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+            className="w-full p-3 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
           />
           <div>
             <label className="block text-xs font-semibold mb-1">
@@ -573,7 +573,7 @@ export function AgentPortalModule({
               required
               value={purchaseAmount}
               onChange={(e) => setPurchaseAmount(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm font-mono-num"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm text-neutral-900 dark:text-white font-mono-num"
             />
           </div>
           <button

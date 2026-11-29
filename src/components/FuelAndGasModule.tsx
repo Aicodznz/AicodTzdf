@@ -7,8 +7,10 @@ import {
   Download,
   Fuel,
   Globe,
+  Loader2,
   MapPin,
   Minus,
+  Navigation,
   Plus,
   ShoppingCart,
   Smartphone,
@@ -151,6 +153,7 @@ export function FuelAndGasModule({
     name: string;
     distanceKm: number;
   } | null>(null);
+  const [locatingStation, setLocatingStation] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentProvider>('mpesa');
   const [phoneOrRef, setPhoneOrRef] = useState(user.phone || '+255 712 000 000');
   const [fuelLiters, setFuelLiters] = useState<number>(20);
@@ -180,6 +183,51 @@ export function FuelAndGasModule({
       setSelectedStationId(stations[0].id);
     }
   }, [preselectedStationId, stations, selectedStationId]);
+
+  const selectedStation = useMemo(
+    () => stations.find((s) => s.id === selectedStationId) || stations[0] || null,
+    [stations, selectedStationId]
+  );
+
+  const handleFindNearestStation = () => {
+    if (!navigator.geolocation || stations.length === 0) {
+      setMapPickerOpen(true);
+      return;
+    }
+    setLocatingStation(true);
+    setErrorMsg('');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude: lat, longitude: lng } = pos.coords;
+        const activeStations = stations.filter((s) => s.status === 'active');
+        const pool = activeStations.length > 0 ? activeStations : stations;
+        let closest = pool[0];
+        let bestDist = haversineDistanceKm(lat, lng, closest.lat, closest.lng);
+        for (const st of pool) {
+          const dist = haversineDistanceKm(lat, lng, st.lat, st.lng);
+          if (dist < bestDist) {
+            bestDist = dist;
+            closest = st;
+          }
+        }
+        setSelectedStationId(closest.id);
+        setNearestStationMeta({ name: closest.name, distanceKm: bestDist });
+        const zone = findGisZoneForCoords(lat, lng);
+        setMatchedGisZone(zone);
+        if (!deliveryAddress.trim()) {
+          setDeliveryAddress(
+            `${closest.city} · GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+          );
+        }
+        setLocatingStation(false);
+      },
+      () => {
+        setLocatingStation(false);
+        setMapPickerOpen(true);
+      },
+      { enableHighAccuracy: true, timeout: 7000 }
+    );
+  };
 
   const activeVouchers = useMemo(
     () => vouchers.filter((v) => v.status === 'active'),
@@ -344,7 +392,7 @@ export function FuelAndGasModule({
     PAYMENT_OPTIONS.find((p) => p.id === paymentMethod) || PAYMENT_OPTIONS[0];
 
   return (
-    <div className="space-y-3.5 sm:space-y-5">
+    <div className={`space-y-3.5 sm:space-y-5 ${cart.length > 0 ? 'pb-20 lg:pb-0' : ''}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
@@ -353,8 +401,8 @@ export function FuelAndGasModule({
           <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">
             {mode === 'gas'
               ? lang === 'sw'
-                ? 'Chagua ukubwa wa mtungi (6kg, 15kg, 38kg) na agiza nyumbani au chukua kituoni.'
-                : 'Select LPG cylinder sizes (6kg, 15kg, 38kg) for delivery or station pickup.'
+                ? 'Chagua ukubwa wa mtungi wa O-GAS (6kg, 15kg, 38kg) na agiza nyumbani au chukua kituoni.'
+                : 'Select O-GAS cylinder sizes (6kg, 15kg, 38kg) for delivery or station pickup.'
               : lang === 'sw'
                 ? 'Agiza vocha ya mafuta ya Petroli au Dizeli na ulipe mapema kwa urahisi.'
                 : 'Prepay Petrol or Diesel fuel vouchers for fast station refueling.'}
@@ -439,16 +487,16 @@ export function FuelAndGasModule({
       {cart.length > 0 && (
         <a
           href="#oilcom-checkout"
-          className="lg:hidden rounded-2xl bg-[#0B2A6F] text-white p-3.5 flex items-center justify-between gap-3 border border-[#F5B800]/50"
+          className="fixed bottom-[76px] inset-x-3 z-30 lg:hidden rounded-2xl bg-[#0B2A6F] text-white p-3 flex items-center justify-between gap-3 border border-[#F5B800]/70 shadow-2xl"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <ShoppingCart className="w-4 h-4 text-[#F5B800] shrink-0" />
-            <span className="text-xs font-semibold truncate">
+            <span className="text-xs font-semibold truncate font-mono-num">
               {cart.reduce((s, c) => s + c.quantity, 0)}{' '}
               {lang === 'sw' ? 'Kikapuni' : 'in Cart'} · {formatTzs(cartTotal)}
             </span>
           </div>
-          <span className="px-3 py-1 rounded-lg bg-[#F5B800] text-[#0B2A6F] text-xs font-bold shrink-0">
+          <span className="px-3 py-1.5 rounded-xl bg-[#F5B800] text-[#0B2A6F] text-xs font-extrabold shrink-0">
             {t(lang, 'checkout')}
           </span>
         </a>
@@ -710,16 +758,33 @@ export function FuelAndGasModule({
 
           {/* Preferred Fulfillment Station (shown for both delivery & pickup so station manager receives order) */}
           {stations.length > 0 && (
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
-                {fulfillmentType === 'pickup'
-                  ? lang === 'sw'
-                    ? 'Chagua Kituo cha Kuchukulia'
-                    : 'Select Pickup Station'
-                  : lang === 'sw'
-                    ? 'Kituo cha OILCOM Kitakachohudumia'
-                    : 'Fulfilling OILCOM Station'}
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  {fulfillmentType === 'pickup'
+                    ? lang === 'sw'
+                      ? 'Chagua Kituo cha Kuchukulia'
+                      : 'Select Pickup Station'
+                    : lang === 'sw'
+                      ? 'Kituo cha OILCOM Kitakachohudumia'
+                      : 'Fulfilling OILCOM Station'}
+                </label>
+                <button
+                  type="button"
+                  disabled={locatingStation}
+                  onClick={handleFindNearestStation}
+                  className="text-[11px] font-bold text-[#0B2A6F] dark:text-[#F5B800] inline-flex items-center gap-1 hover:underline cursor-pointer disabled:opacity-60 shrink-0"
+                >
+                  {locatingStation ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Navigation className="w-3 h-3" />
+                  )}
+                  <span>
+                    {lang === 'sw' ? 'Kituo cha Karibu (GPS)' : 'Nearest GPS'}
+                  </span>
+                </button>
+              </div>
               <select
                 value={selectedStationId}
                 onChange={(e) => setSelectedStationId(e.target.value)}
@@ -731,6 +796,14 @@ export function FuelAndGasModule({
                   </option>
                 ))}
               </select>
+              {selectedStation && (
+                <p className="text-[11px] text-neutral-600 dark:text-neutral-300 font-mono-num">
+                  {selectedStation.open24Hours ? '24/7' : '06:00–22:00'} ·{' '}
+                  {mode === 'gas'
+                    ? `O-GAS 6kg: ${selectedStation.lpg6kgStock ?? 0} · 15kg: ${selectedStation.lpg15kgStock ?? 0} · 38kg: ${selectedStation.lpg38kgStock ?? 0}`
+                    : `Petrol: ${formatTzs(selectedStation.petrolPriceTzs ?? 3150)}/L · Diesel: ${formatTzs(selectedStation.dieselPriceTzs ?? 3040)}/L`}
+                </p>
+              )}
             </div>
           )}
 
@@ -753,7 +826,7 @@ export function FuelAndGasModule({
                 <select
                   value={deliveryAddress}
                   onChange={(e) => setDeliveryAddress(e.target.value)}
-                  className="w-full mb-2 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                  className="w-full mb-2 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
                 >
                   <option value="">
                     {lang === 'sw' ? '-- Chagua anwani --' : '-- Saved address --'}
@@ -824,7 +897,7 @@ export function FuelAndGasModule({
               <select
                 value={appliedVoucher?.promoCode || ''}
                 onChange={(e) => handleApplyVoucherCode(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-blue-900 bg-white dark:bg-[#0E172E] text-xs"
+                className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-blue-900 bg-white dark:bg-[#0E172E] text-xs text-neutral-900 dark:text-white"
               >
                 <option value="">
                   {lang === 'sw'
@@ -845,7 +918,7 @@ export function FuelAndGasModule({
                 value={voucherInput}
                 onChange={(e) => setVoucherInput(e.target.value.toUpperCase())}
                 placeholder="OILV-XXXXX"
-                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-900 bg-white dark:bg-[#0E172E] text-xs font-mono-num uppercase"
+                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-900 bg-white dark:bg-[#0E172E] text-xs text-neutral-900 dark:text-white font-mono-num uppercase"
               />
               {appliedVoucher ? (
                 <button

@@ -42,8 +42,8 @@ interface RewardsModuleProps {
 const REWARD_CATALOG = [
   {
     id: 'rw_500',
-    titleSw: 'Vocha ya Gesi 6kg/15kg (TZS 5,000)',
-    titleEn: 'LPG Cylinder Voucher (TZS 5,000)',
+    titleSw: 'Vocha ya O-GAS 6kg/15kg (TZS 5,000)',
+    titleEn: 'O-GAS Cylinder Voucher (TZS 5,000)',
     pointsCost: 500,
     discountTzs: 5000,
   },
@@ -62,6 +62,34 @@ const REWARD_CATALOG = [
     discountTzs: 30000,
   },
 ];
+
+function getTierProgress(lifetimePts: number) {
+  if (lifetimePts >= 5000) {
+    return { current: 'Camel VIP', next: null, pct: 100, needed: 0 };
+  }
+  if (lifetimePts >= 2000) {
+    return {
+      current: 'Gold',
+      next: 'Camel VIP',
+      pct: Math.round(((lifetimePts - 2000) / 3000) * 100),
+      needed: 5000 - lifetimePts,
+    };
+  }
+  if (lifetimePts >= 500) {
+    return {
+      current: 'Silver',
+      next: 'Gold',
+      pct: Math.round(((lifetimePts - 500) / 1500) * 100),
+      needed: 2000 - lifetimePts,
+    };
+  }
+  return {
+    current: 'Bronze',
+    next: 'Silver',
+    pct: Math.round((lifetimePts / 500) * 100),
+    needed: 500 - lifetimePts,
+  };
+}
 
 export function RewardsModule({
   lang,
@@ -277,32 +305,64 @@ export function RewardsModule({
 
         {/* Balance, Tiers & Referral */}
         <div className="lg:col-span-3 space-y-3.5 sm:space-y-4 min-w-0">
-          <div className="rounded-2xl bg-[#F5B800] text-[#071A4A] p-4 sm:p-6 grid grid-cols-3 gap-2 sm:gap-4">
-            <div className="min-w-0">
-              <p className="text-[10px] sm:text-xs font-bold uppercase opacity-75 truncate">
-                {t(lang, 'pointsLabel')}
-              </p>
-              <p className="font-mono-num text-xl sm:text-3xl font-extrabold mt-0.5 sm:mt-1 truncate">
-                {(rewards?.pointsBalance ?? 0).toLocaleString('en-US')}
-              </p>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[10px] sm:text-xs font-bold uppercase opacity-75 truncate">
-                {lang === 'sw' ? 'Jumla ya Maisha' : 'Lifetime Pts'}
-              </p>
-              <p className="font-mono-num text-lg sm:text-2xl font-bold mt-0.5 sm:mt-1 truncate">
-                {(rewards?.lifetimePoints ?? 0).toLocaleString('en-US')}
-              </p>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[10px] sm:text-xs font-bold uppercase opacity-75 truncate">
-                {lang === 'sw' ? 'Daraja (Tier)' : 'Loyalty Tier'}
-              </p>
-              <p className="font-display text-lg sm:text-2xl font-bold mt-0.5 sm:mt-1 truncate">
-                {rewards?.tier || 'Bronze'}
-              </p>
-            </div>
-          </div>
+          {(() => {
+            const lifetimePts = rewards?.lifetimePoints ?? 0;
+            const tierMeta = getTierProgress(lifetimePts);
+            return (
+              <div className="rounded-2xl bg-[#F5B800] text-[#071A4A] p-4 sm:p-6 space-y-3.5">
+                <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-xs font-bold uppercase opacity-75 truncate">
+                      {t(lang, 'pointsLabel')}
+                    </p>
+                    <p className="font-mono-num text-xl sm:text-3xl font-extrabold mt-0.5 sm:mt-1 truncate">
+                      {(rewards?.pointsBalance ?? 0).toLocaleString('en-US')}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-xs font-bold uppercase opacity-75 truncate">
+                      {lang === 'sw' ? 'Jumla ya Maisha' : 'Lifetime Pts'}
+                    </p>
+                    <p className="font-mono-num text-lg sm:text-2xl font-bold mt-0.5 sm:mt-1 truncate">
+                      {lifetimePts.toLocaleString('en-US')}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-xs font-bold uppercase opacity-75 truncate">
+                      {lang === 'sw' ? 'Daraja (Tier)' : 'Loyalty Tier'}
+                    </p>
+                    <p className="font-display text-lg sm:text-2xl font-bold mt-0.5 sm:mt-1 truncate">
+                      {rewards?.tier || tierMeta.current}
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-1.5 pt-1 border-t border-[#071A4A]/15">
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span>
+                      {tierMeta.next
+                        ? lang === 'sw'
+                          ? `Hatua kwenda ${tierMeta.next}`
+                          : `Progress to ${tierMeta.next}`
+                        : lang === 'sw'
+                          ? 'Kiwango cha Juu Kabisa (Camel VIP)'
+                          : 'Top Tier Unlocked (Camel VIP)'}
+                    </span>
+                    <span className="font-mono-num">
+                      {tierMeta.next
+                        ? `${tierMeta.needed.toLocaleString('en-US')} pts`
+                        : '100%'}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#071A4A]/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#0B2A6F] transition-all duration-500"
+                      style={{ width: `${Math.max(4, Math.min(100, tierMeta.pct))}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Referral Card */}
           <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6">
@@ -344,7 +404,7 @@ export function RewardsModule({
                   value={refInput}
                   onChange={(e) => setRefInput(e.target.value)}
                   placeholder="CAMEL-XXXXX"
-                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num uppercase"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num uppercase"
                 />
                 <button
                   type="submit"
@@ -382,29 +442,53 @@ export function RewardsModule({
           )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-          {REWARD_CATALOG.map((rw) => (
-            <div
-              key={rw.id}
-              className="p-3.5 sm:p-4 rounded-xl border border-neutral-200 dark:border-blue-950 flex flex-col justify-between gap-3"
-            >
-              <div>
-                <p className="font-semibold text-sm text-neutral-900 dark:text-white leading-snug">
-                  {lang === 'sw' ? rw.titleSw : rw.titleEn}
-                </p>
-                <p className="font-mono-num text-xs text-neutral-500 mt-1">
-                  {rw.pointsCost} pts · {formatTzs(rw.discountTzs)}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={redeemBusy === rw.id}
-                onClick={() => handleRedeem(rw)}
-                className="w-full py-2 px-3 rounded-xl bg-[#0B2A6F] hover:bg-[#13419E] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+          {REWARD_CATALOG.map((rw) => {
+            const balance = rewards?.pointsBalance ?? 0;
+            const ready = balance >= rw.pointsCost;
+            const ptsLeft = Math.max(0, rw.pointsCost - balance);
+            return (
+              <div
+                key={rw.id}
+                className="p-3.5 sm:p-4 rounded-xl border border-neutral-200 dark:border-blue-950 flex flex-col justify-between gap-3"
               >
-                {redeemBusy === rw.id ? t(lang, 'loading') : t(lang, 'redeemPoints')}
-              </button>
-            </div>
-          ))}
+                <div>
+                  <p className="font-semibold text-sm text-neutral-900 dark:text-white leading-snug">
+                    {lang === 'sw' ? rw.titleSw : rw.titleEn}
+                  </p>
+                  <p className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+                    {rw.pointsCost} pts · {formatTzs(rw.discountTzs)}
+                  </p>
+                  <p
+                    className={`font-mono-num text-[11px] font-semibold mt-1 ${
+                      ready
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-amber-700 dark:text-[#F5B800]'
+                    }`}
+                  >
+                    {ready
+                      ? lang === 'sw'
+                        ? 'Tayari Kukomboa'
+                        : 'Ready to Redeem'
+                      : lang === 'sw'
+                        ? `Zimebaki pointi ${ptsLeft.toLocaleString('en-US')}`
+                        : `${ptsLeft.toLocaleString('en-US')} pts remaining`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={redeemBusy === rw.id}
+                  onClick={() => handleRedeem(rw)}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                    ready
+                      ? 'bg-[#0B2A6F] hover:bg-[#13419E] text-white'
+                      : 'bg-neutral-100 dark:bg-blue-950/60 text-neutral-700 dark:text-neutral-200'
+                  }`}
+                >
+                  {redeemBusy === rw.id ? t(lang, 'loading') : t(lang, 'redeemPoints')}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </div>
 

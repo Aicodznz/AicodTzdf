@@ -92,52 +92,36 @@ export function CurvedBottomNav<T extends string = string>({
       aria-label={ariaLabel}
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 select-none pointer-events-none"
     >
-      <div className="relative w-full h-[56px] pointer-events-auto">
-        {/* Outer Drop-Shadow Wrapper so shadow hugs both rounded outer corners and the concave notch */}
+      <div className="relative w-full h-[56px] pointer-events-auto bg-white dark:bg-[#0B1326] border-t border-neutral-200/85 dark:border-blue-900/90 shadow-[0_-4px_18px_rgba(8,26,75,0.10)]">
+        {/* Smooth Upward Wave Arch Cradling the Active Floating Circle (Zero corner or dip gaps) */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            filter: 'drop-shadow(0 -6px 18px rgba(8, 26, 75, 0.15))',
-          }}
+          className="absolute inset-x-0 -top-[20px] h-[21px] flex justify-center pointer-events-none z-10 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          style={{ transform: `translateX(${shiftPercent}%)` }}
         >
-          {/* Sliding Concave Notch Background clipped cleanly with rounded-t-[22px] outer side corners */}
-          <div className="absolute inset-0 rounded-t-[22px] overflow-hidden">
-            <div
-              className="absolute inset-0 flex justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{ transform: `translateX(${shiftPercent}%)` }}
-            >
-              <div className="relative h-[56px] w-[84px] shrink-0">
-                {/* Left Solid Bar Wing */}
-                <div className="absolute top-0 bottom-0 right-[83px] w-screen bg-white dark:bg-[#0B1326] border-t border-neutral-200/80 dark:border-blue-900/90" />
-
-                {/* Concave Cradle SVG Centerpiece */}
-                <svg
-                  viewBox="0 0 84 56"
-                  width="84"
-                  height="56"
-                  className="relative z-10 block w-[84px] h-[56px]"
-                >
-                  <path
-                    d="M 0 0 L 2 0 C 18 0, 14 33, 42 33 C 70 33, 66 0, 82 0 L 84 0 L 84 56 L 0 56 Z"
-                    className="fill-white dark:fill-[#0B1326]"
-                  />
-                  <path
-                    d="M 0 0.5 L 2 0.5 C 18 0.5, 14 33.5, 42 33.5 C 70 33.5, 66 0.5, 82 0.5 L 84 0.5"
-                    fill="none"
-                    strokeWidth="1"
-                    className="stroke-neutral-200/80 dark:stroke-blue-900/90"
-                  />
-                </svg>
-
-                {/* Right Solid Bar Wing */}
-                <div className="absolute top-0 bottom-0 left-[83px] w-screen bg-white dark:bg-[#0B1326] border-t border-neutral-200/80 dark:border-blue-900/90" />
-              </div>
-            </div>
-          </div>
+          <svg
+            viewBox="0 0 96 21"
+            width="96"
+            height="21"
+            className="block w-[96px] h-[21px] overflow-visible"
+            style={{
+              filter: 'drop-shadow(0 -3px 6px rgba(8, 26, 75, 0.08))',
+            }}
+          >
+            <path
+              d="M 0 21 C 20 21, 24 1, 48 1 C 72 1, 76 21, 96 21 Z"
+              className="fill-white dark:fill-[#0B1326]"
+            />
+            <path
+              d="M 0 20 C 20 20, 24 1, 48 1 C 72 1, 76 20, 96 20"
+              fill="none"
+              strokeWidth="1"
+              className="stroke-neutral-200/85 dark:stroke-blue-900/90"
+            />
+          </svg>
         </div>
 
-        {/* Elevated Floating Active White Circle */}
+        {/* Elevated Floating Active Circle */}
         {activeItem && ActiveIcon && (
           <div
             className="absolute inset-x-0 top-0 h-[56px] flex justify-center pointer-events-none z-20 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
@@ -147,9 +131,9 @@ export function CurvedBottomNav<T extends string = string>({
               type="button"
               onClick={() => onSelect(activeItem.id)}
               aria-label={activeItem.label}
-              className="-mt-[19px] w-11 h-11 rounded-full bg-white dark:bg-[#0E172E] border border-neutral-200/80 dark:border-blue-800/80 shadow-[0_6px_20px_rgba(8,26,75,0.22)] flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-transform"
+              className="-mt-[15px] w-10 h-10 rounded-full bg-white dark:bg-[#0E172E] border border-neutral-200/90 dark:border-blue-800/85 shadow-[0_4px_14px_rgba(8,26,75,0.18)] flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-transform"
             >
-              <ActiveIcon className="w-[21px] h-[21px] text-[#081A4B] dark:text-[#F5B800] stroke-[2.2]" />
+              <ActiveIcon className="w-[19px] h-[19px] text-[#081A4B] dark:text-[#F5B800] stroke-[2.2]" />
             </button>
           </div>
         )}

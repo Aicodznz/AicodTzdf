@@ -626,7 +626,7 @@ export function StationManagerModule({
                     status: e.target.value as 'active' | 'maintenance' | 'inactive',
                   })
                 }
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-semibold"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-semibold"
               >
                 <option value="active">{lang === 'sw' ? 'Kinafanya Kazi (Active)' : 'Active'}</option>
                 <option value="maintenance">{lang === 'sw' ? 'Matengenezo (Maintenance)' : 'Maintenance'}</option>
@@ -672,7 +672,7 @@ export function StationManagerModule({
                         petrolPriceTzs: Number(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
                   />
                 </div>
                 <div>
@@ -689,7 +689,7 @@ export function StationManagerModule({
                         dieselPriceTzs: Number(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
                   />
                 </div>
                 <div>
@@ -706,7 +706,7 @@ export function StationManagerModule({
                         pumpsCount: Number(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
                   />
                 </div>
               </div>
@@ -736,7 +736,7 @@ export function StationManagerModule({
                         lpg6kgStock: Number(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
                   />
                 </div>
                 <div>
@@ -753,7 +753,7 @@ export function StationManagerModule({
                         lpg15kgStock: Number(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
                   />
                 </div>
                 <div>
@@ -770,7 +770,7 @@ export function StationManagerModule({
                         lpg38kgStock: Number(e.target.value),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
                   />
                 </div>
               </div>
@@ -805,7 +805,7 @@ export function StationManagerModule({
               value={newStaff.fullName}
               onChange={(e) => setNewStaff({ ...newStaff, fullName: e.target.value })}
               placeholder={lang === 'sw' ? 'Jina Kamili' : 'Full Name'}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
             />
             <input
               type="tel"
@@ -813,7 +813,7 @@ export function StationManagerModule({
               value={newStaff.phone}
               onChange={(e) => setNewStaff({ ...newStaff, phone: e.target.value })}
               placeholder="+255 7XX XXX XXX"
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
             />
             <select
               value={newStaff.staffRole}
@@ -823,7 +823,7 @@ export function StationManagerModule({
                   staffRole: e.target.value as StationStaffRole,
                 })
               }
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
             >
               <option value="attendant">{staffRoleLabel('attendant')}</option>
               <option value="gas_filler">{staffRoleLabel('gas_filler')}</option>
@@ -839,7 +839,7 @@ export function StationManagerModule({
                   shift: e.target.value as 'morning' | 'evening' | 'night',
                 })
               }
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
             >
               <option value="morning">{lang === 'sw' ? 'Zamu ya Asubuhi' : 'Morning Shift'}</option>
               <option value="evening">{lang === 'sw' ? 'Zamu ya Jioni' : 'Evening Shift'}</option>
@@ -937,7 +937,7 @@ export function StationManagerModule({
                       setDriverPhone(dr.phone);
                     }
                   }}
-                  className="px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-blue-900 bg-neutral-50 dark:bg-[#091022] text-[11px]"
+                  className="px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-blue-900 bg-neutral-50 dark:bg-[#091022] text-[11px] text-neutral-900 dark:text-white"
                 >
                   <option value="">
                     {lang === 'sw' ? '-- Chagua dereva wa kituo --' : '-- Pick station driver --'}
@@ -960,21 +960,21 @@ export function StationManagerModule({
                   stationDrivers[0]?.fullName ||
                   (lang === 'sw' ? 'Jina la Dereva' : 'Driver Name')
                 }
-                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
               />
               <input
                 type="tel"
                 value={driverPhone}
                 onChange={(e) => setDriverPhone(e.target.value)}
                 placeholder="+255 7XX XXX XXX"
-                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
               />
               <input
                 type="text"
                 value={vehiclePlate}
                 onChange={(e) => setVehiclePlate(e.target.value)}
                 placeholder="T 452 OIL"
-                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
               />
               <input
                 type="number"
@@ -983,7 +983,7 @@ export function StationManagerModule({
                 value={etaMinutes}
                 onChange={(e) => setEtaMinutes(Number(e.target.value))}
                 placeholder="ETA (min)"
-                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+                className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
               />
             </div>
           </div>
@@ -1087,7 +1087,7 @@ export function StationManagerModule({
             value={qrInput}
             onChange={(e) => setQrInput(e.target.value)}
             placeholder="OILCOM-QR:eyJ2Ijox..."
-            className="w-full p-3 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-mono-num"
+            className="w-full p-3 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num"
           />
           <div>
             <label className="block text-xs font-semibold mb-1">
@@ -1099,7 +1099,7 @@ export function StationManagerModule({
               required
               value={purchaseAmount}
               onChange={(e) => setPurchaseAmount(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm font-mono-num"
+              className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-sm text-neutral-900 dark:text-white font-mono-num"
             />
           </div>
           <button

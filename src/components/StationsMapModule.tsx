@@ -293,6 +293,26 @@ interface MapPolyline {
   setOptions: (options: Record<string, unknown>) => void;
 }
 
+interface NativeMap3DCamera {
+  center: { lat: number; lng: number; altitude: number };
+  range: number;
+  heading: number;
+  tilt: number;
+  roll: number;
+}
+
+interface NativeMap3DHandle {
+  center?: { lat: number; lng: number; altitude?: number } | null;
+  range?: number | null;
+  heading?: number | null;
+  tilt?: number | null;
+  roll?: number | null;
+  flyCameraTo: (options: {
+    endCamera: NativeMap3DCamera;
+    durationMillis?: number;
+  }) => void;
+}
+
 interface DataLayerFeature {
   getProperty: (name: string) => unknown;
   forEachProperty: (callback: (value: unknown, key: string) => void) => void;
@@ -366,6 +386,10 @@ function StationsMapWorkspace({
   const map3dRef = useRef<Map3DRef | null>(null);
   const [map3dElement, setMap3dElement] = useState<EventTarget | null>(null);
   const geojsonInputRef = useRef<HTMLInputElement | null>(null);
+  const pending3DFlyRef = useRef<{
+    camera: NativeMap3DCamera;
+    steadyApplied: boolean;
+  } | null>(null);
 
   const handleMap3dRef = useCallback((instance: Map3DRef | null) => {
     map3dRef.current = instance;
@@ -389,11 +413,11 @@ function StationsMapWorkspace({
     center: {
       lat: propStations[0]?.lat ?? DEFAULT_CENTER.lat,
       lng: propStations[0]?.lng ?? DEFAULT_CENTER.lng,
-      altitude: 80,
+      altitude: 0,
     },
-    range: 2800,
+    range: 1900,
     heading: 18,
-    tilt: 64,
+    tilt: 60,
     roll: 0,
   });
 
@@ -698,23 +722,6 @@ function StationsMapWorkspace({
     return list;
   }, [dedupedOilcomPlaces, searchQuery, oilcomCategoryFilter, userCoords]);
 
-  const stationCategoryCounts = useMemo(() => {
-    let fuel = 0;
-    let gas = 0;
-    stations.forEach((s) => {
-      const hasFuel = s.stationKind === 'fuel' || s.stationKind === 'both' || s.hasFuel !== false;
-      const hasGas = s.stationKind === 'gas' || s.stationKind === 'both' || s.hasGas !== false;
-      if (hasFuel) fuel += 1;
-      if (hasGas) gas += 1;
-    });
-    dedupedOilcomPlaces.forEach((pl) => {
-      const kind = pl.oilcomKind || classifyOilcomPlaceKind(pl.name, pl.address);
-      if (kind === 'fuel' || kind === 'both') fuel += 1;
-      if (kind === 'gas' || kind === 'both') gas += 1;
-    });
-    return { all: stations.length + dedupedOilcomPlaces.length, fuel, gas };
-  }, [stations, dedupedOilcomPlaces]);
-
   const filteredStations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = stations.filter((s) => {
@@ -1012,26 +1019,44 @@ function StationsMapWorkspace({
   }, [filteredStations, selectedStation, selectedPlace]);
 
   const fly3DCameraTo = useCallback(
-    (lat: number, lng: number, range = 1600, tilt = 64) => {
+    (lat: number, lng: number, range = 1600, tilt = 60) => {
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       const targetCamera = {
-        center: { lat, lng, altitude: 80 },
+        center: { lat, lng, altitude: 0 },
         range,
         heading: map3dCamera.heading,
         tilt,
         roll: 0,
       };
       setMap3dCamera(targetCamera);
+      const nativeEl = (map3dRef.current?.map3d ??
+        map3dElement) as unknown as NativeMap3DHandle | null;
       try {
-        map3dRef.current?.flyCameraTo({
-          endCamera: targetCamera,
-          durationMillis: 1100,
-        });
+        if (nativeEl) {
+          const curRange = typeof nativeEl.range === 'number' ? nativeEl.range : 0;
+          const curLat = nativeEl.center?.lat ?? 0;
+          if (curRange === 0 || curRange > 500000 || Math.abs(curLat) < 0.25) {
+            nativeEl.center = targetCamera.center;
+            nativeEl.range = targetCamera.range;
+            nativeEl.heading = targetCamera.heading;
+            nativeEl.tilt = targetCamera.tilt;
+            nativeEl.roll = targetCamera.roll;
+          }
+          nativeEl.flyCameraTo({
+            endCamera: targetCamera,
+            durationMillis: 900,
+          });
+        } else {
+          map3dRef.current?.flyCameraTo({
+            endCamera: targetCamera,
+            durationMillis: 900,
+          });
+        }
       } catch {
         // ignore if 3D map element is still initializing
       }
     },
-    [map3dCamera.heading]
+    [map3dCamera.heading, map3dElement]
   );
 
   const focusCoords = useCallback(
@@ -1039,7 +1064,7 @@ function StationsMapWorkspace({
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       if (isNative3DActive) {
         const range = zoomLevel >= 15 ? 950 : zoomLevel >= 13 ? 1700 : 3200;
-        fly3DCameraTo(lat, lng, range, 64);
+        fly3DCameraTo(lat, lng, range, 62);
         return;
       }
       if (!mapInstance) return;
@@ -1061,31 +1086,38 @@ function StationsMapWorkspace({
     if (next === '3d') {
       setSplitMode(false);
       const center2d = mapInstance?.getCenter();
+      const rawZoom = mapInstance?.getZoom() ?? 13;
+      const isTooZoomedOut = rawZoom < 10.5;
       const anchorLat =
-        center2d?.lat() ??
+        (!isTooZoomedOut ? center2d?.lat() : undefined) ??
         selectedStation?.lat ??
         selectedPlace?.lat ??
+        userCoords?.lat ??
         DEFAULT_CENTER.lat;
       const anchorLng =
-        center2d?.lng() ??
+        (!isTooZoomedOut ? center2d?.lng() : undefined) ??
         selectedStation?.lng ??
         selectedPlace?.lng ??
+        userCoords?.lng ??
         DEFAULT_CENTER.lng;
-      const currentZoom = Math.max(mapInstance?.getZoom() ?? 12, 10);
+      const currentZoom = Math.max(rawZoom, 13.8);
       const cosLat = Math.max(0.2, Math.cos((anchorLat * Math.PI) / 180));
       const computedRange = Math.min(
         Math.max(
-          Math.round(((40075016 * cosLat) / Math.pow(2, currentZoom)) * 1.4),
+          Math.round(((40075016 * cosLat) / Math.pow(2, currentZoom)) * 1.15),
           1200
         ),
-        45000
+        2600
       );
-      setMap3dCamera((cam) => ({
-        ...cam,
-        center: { lat: anchorLat, lng: anchorLng, altitude: 80 },
+      const nextCam: NativeMap3DCamera = {
+        center: { lat: anchorLat, lng: anchorLng, altitude: 0 },
         range: computedRange,
+        heading: 18,
         tilt: 60,
-      }));
+        roll: 0,
+      };
+      pending3DFlyRef.current = { camera: nextCam, steadyApplied: false };
+      setMap3dCamera(nextCam);
       if (!supportsWebGL2) {
         setPlacesNotice(
           lang === 'sw'
@@ -1094,6 +1126,7 @@ function StationsMapWorkspace({
         );
       }
     } else {
+      pending3DFlyRef.current = null;
       const cosLat = Math.max(
         0.2,
         Math.cos((map3dCamera.center.lat * Math.PI) / 180)
@@ -1121,6 +1154,7 @@ function StationsMapWorkspace({
     mapInstance,
     selectedStation,
     selectedPlace,
+    userCoords,
     supportsWebGL2,
     lang,
     map3dCamera.center.lat,
@@ -1322,8 +1356,8 @@ function StationsMapWorkspace({
         const centerLat = (minLat + maxLat) / 2;
         const centerLng = (minLng + maxLng) / 2;
         const spanKm = haversineKm(minLat, minLng, maxLat, maxLng);
-        const range = Math.min(Math.max(spanKm * 1850, 2200), 1200000);
-        fly3DCameraTo(centerLat, centerLng, range, spanKm > 80 ? 32 : 58);
+        const range = Math.min(Math.max(spanKm * 1400, 2000), 380000);
+        fly3DCameraTo(centerLat, centerLng, range, spanKm > 60 ? 38 : 60);
         return;
       }
       if (!mapInstance || !coreLib) return;
@@ -1349,6 +1383,12 @@ function StationsMapWorkspace({
   }, [showExternalPlaces, discoveredPlaces, dedupedOilcomPlaces]);
 
   const fitAllMarkers = useCallback(() => {
+    if (isNative3DActive && map3dCamera.range > 45000) {
+      const targetLat = selectedStation?.lat ?? userCoords?.lat ?? DEFAULT_CENTER.lat;
+      const targetLng = selectedStation?.lng ?? userCoords?.lng ?? DEFAULT_CENTER.lng;
+      fly3DCameraTo(targetLat, targetLng, 2400, 62);
+      return;
+    }
     const pts: { lat: number; lng: number }[] = [
       ...filteredStations.map((s) => ({ lat: s.lat, lng: s.lng })),
       ...filteredOilcomPlaces.map((p) => ({ lat: p.lat, lng: p.lng })),
@@ -1357,6 +1397,10 @@ function StationsMapWorkspace({
     if (userCoords) pts.push(userCoords);
     fitPointsOnMap(pts);
   }, [
+    isNative3DActive,
+    map3dCamera.range,
+    selectedStation,
+    fly3DCameraTo,
     filteredStations,
     filteredOilcomPlaces,
     visibleDiscoveredPlaces,
@@ -2216,6 +2260,67 @@ function StationsMapWorkspace({
     [routesLib, mapInstance, isNative3DActive, userCoords, lang, fly3DCameraTo]
   );
 
+  const applyPending3DCamera = useCallback(
+    (
+      el: NativeMap3DHandle | null,
+      options: { animate?: boolean; fromSteady?: boolean; durationMillis?: number } = {}
+    ) => {
+      const pending = pending3DFlyRef.current;
+      if (!el || !pending) return;
+      const targetCam = pending.camera;
+      const { animate = true, fromSteady = false, durationMillis = 400 } = options;
+
+      try {
+        el.center = targetCam.center;
+        el.range = targetCam.range;
+        el.heading = targetCam.heading;
+        el.tilt = targetCam.tilt;
+        el.roll = targetCam.roll;
+        if (animate) {
+          el.flyCameraTo({
+            endCamera: targetCam,
+            durationMillis,
+          });
+        }
+      } catch {
+        // ignore if custom element is still upgrading/initializing
+      }
+
+      setMap3dCamera(targetCam);
+      if (fromSteady) {
+        pending.steadyApplied = true;
+      }
+    },
+    []
+  );
+
+  // Ensure 3D map element zooms directly onto Dar es Salaam / active station after mode initialization
+  useEffect(() => {
+    if (!isNative3DActive || !map3dElement) return;
+    if (!pending3DFlyRef.current) return;
+    const el = map3dElement as unknown as NativeMap3DHandle;
+    const rafId = window.requestAnimationFrame(() => {
+      applyPending3DCamera(el, { animate: true, durationMillis: 0 });
+    });
+    const timers = [180, 500, 1000, 1750].map((delayMs, idx) =>
+      window.setTimeout(() => {
+        const pending = pending3DFlyRef.current;
+        if (!pending) return;
+        applyPending3DCamera(el, {
+          animate: true,
+          durationMillis: idx === 0 ? 0 : 350,
+        });
+        if (idx === 3) {
+          pending3DFlyRef.current = null;
+        }
+      }, delayMs)
+    );
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      timers.forEach((tId) => window.clearTimeout(tId));
+    };
+  }, [isNative3DActive, map3dElement, applyPending3DCamera]);
+
   // Intercept 3D POI & map clicks via native gmp-click (Add Station pin drop, BBox, or full Place Details)
   useEffect(() => {
     if (!map3dElement) return;
@@ -2669,7 +2774,31 @@ function StationsMapWorkspace({
               defaultTilt={map3dCamera.tilt}
               defaultRoll={map3dCamera.roll}
               onCameraChanged={(ev: Map3DCameraChangedEvent) => {
-                setMap3dCamera(ev.detail);
+                const detail = ev.detail;
+                if (
+                  pending3DFlyRef.current &&
+                  (detail.range <= 0 ||
+                    detail.range > 500000 ||
+                    (Math.abs(detail.center.lat) < 0.25 &&
+                      Math.abs(detail.center.lng) < 0.25))
+                ) {
+                  return;
+                }
+                setMap3dCamera(detail);
+              }}
+              onSteadyChange={(ev) => {
+                const pending = pending3DFlyRef.current;
+                if (ev.detail.isSteady && pending && !pending.steadyApplied) {
+                  applyPending3DCamera(
+                    ev.map3d as unknown as NativeMap3DHandle,
+                    { animate: true, fromSteady: true, durationMillis: 400 }
+                  );
+                }
+              }}
+              onAnimationEnd={() => {
+                if (pending3DFlyRef.current?.steadyApplied) {
+                  pending3DFlyRef.current = null;
+                }
               }}
               onError={() => {
                 setViewMode('2d');
@@ -3368,13 +3497,13 @@ function StationsMapWorkspace({
           )}
 
           {/* Floating Top Search & Filter Overlay */}
-          <div className="absolute top-3 inset-x-3 z-10 pointer-events-none flex flex-col gap-2">
+          <div className="absolute top-2 sm:top-3 inset-x-2.5 sm:inset-x-3 z-10 pointer-events-none flex flex-col gap-1.5 sm:gap-2">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void runPlacesTextSearch(searchQuery);
               }}
-              className="pointer-events-auto flex items-center gap-1.5 bg-white/95 dark:bg-[#0E172E]/95 backdrop-blur-md border border-neutral-200 dark:border-blue-900 rounded-xl p-1.5 shadow-lg max-w-xl"
+              className="pointer-events-auto flex items-center gap-1.5 bg-white/95 dark:bg-[#0E172E]/95 backdrop-blur-md border border-neutral-200 dark:border-blue-900 rounded-xl p-1 sm:p-1.5 shadow-lg max-w-xl"
             >
               <Search className="w-4 h-4 text-[#0B2A6F] dark:text-[#F5B800] ml-2 shrink-0" />
               <input
@@ -3386,7 +3515,7 @@ function StationsMapWorkspace({
                     ? 'Tafuta kituo au eneo (mf. Kerege, Mbezi)...'
                     : 'Search station or area (e.g. Kerege, Bagamoyo Rd)...'
                 }
-                className="flex-1 min-w-0 bg-transparent text-xs text-neutral-900 dark:text-white px-1.5 py-1.5 focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs text-neutral-900 dark:text-white px-1.5 py-1 sm:py-1.5 focus:outline-none"
               />
               {searchQuery && (
                 <button
@@ -3404,7 +3533,7 @@ function StationsMapWorkspace({
               <button
                 type="submit"
                 disabled={placesLoading || !searchQuery.trim()}
-                className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                className="px-3 py-1 sm:py-1.5 rounded-lg bg-[#0B2A6F] disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
               >
                 {placesLoading ? '...' : lang === 'sw' ? 'Tafuta' : 'Search'}
               </button>
@@ -3478,9 +3607,7 @@ function StationsMapWorkspace({
                     <Loader2 className="w-3 h-3 animate-spin text-[#F5B800]" />
                   ) : null}
                   <span>
-                    {lang === 'sw'
-                      ? `+ Vituo Vingine (${discoveredPlaces.length})`
-                      : `+ Nearby Places (${discoveredPlaces.length})`}
+                    {lang === 'sw' ? '+ Vituo Vingine' : '+ Nearby Places'}
                   </span>
                 </button>
               </div>
@@ -3496,9 +3623,7 @@ function StationsMapWorkspace({
                       : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-blue-950/60'
                   }`}
                 >
-                  {lang === 'sw'
-                    ? `Vyote (${stationCategoryCounts.all})`
-                    : `All (${stationCategoryCounts.all})`}
+                  {lang === 'sw' ? 'Vyote' : 'All'}
                 </button>
                 <button
                   type="button"
@@ -3510,11 +3635,7 @@ function StationsMapWorkspace({
                   }`}
                 >
                   <Fuel className="w-3 h-3" />
-                  <span>
-                    {lang === 'sw'
-                      ? `Mafuta (${stationCategoryCounts.fuel})`
-                      : `Fuel (${stationCategoryCounts.fuel})`}
-                  </span>
+                  <span>{lang === 'sw' ? 'Mafuta' : 'Fuel'}</span>
                 </button>
                 <button
                   type="button"
@@ -3526,11 +3647,7 @@ function StationsMapWorkspace({
                   }`}
                 >
                   <Flame className="w-3 h-3" />
-                  <span>
-                    {lang === 'sw'
-                      ? `Gesi ya OILCOM (${stationCategoryCounts.gas})`
-                      : `OILCOM Gas (${stationCategoryCounts.gas})`}
-                  </span>
+                  <span>{lang === 'sw' ? 'Gesi ya OILCOM' : 'OILCOM Gas'}</span>
                 </button>
               </div>
 
@@ -3808,11 +3925,7 @@ function StationsMapWorkspace({
                   }`}
                 />
                 <span>
-                  {lang === 'sw' ? 'Orodha' : 'List'} (
-                  {filteredStations.length +
-                    filteredOilcomPlaces.length +
-                    visibleDiscoveredPlaces.length}
-                  )
+                  {lang === 'sw' ? 'Orodha' : 'List'}
                 </span>
               </button>
 
@@ -4151,7 +4264,7 @@ function StationsMapWorkspace({
           </div>
 
           {/* Floating Right Map Tool Controls (including 3D/2D & Orbit 3D) */}
-          <div className="absolute right-3 top-28 z-10 flex flex-col gap-2">
+          <div className="absolute right-2.5 sm:right-3 top-[92px] sm:top-28 z-10 flex flex-col gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={toggle3DMode}
@@ -4264,12 +4377,12 @@ function StationsMapWorkspace({
             )}
           </div>
 
-          {/* Mobile Compact Bottom Card (single unified card with photo, full scrollable details & close button) */}
+          {/* Mobile Compact Bottom Card (positioned cleanly above Google Maps bottom attribution & 3D controls) */}
           {activeTarget && !mobileListOpen && (
             <div
               className={`lg:hidden absolute ${
-                isFullscreen ? 'bottom-6' : 'bottom-[82px]'
-              } inset-x-2.5 z-20 rounded-2xl bg-white/95 dark:bg-[#0E172E]/95 backdrop-blur-md border border-neutral-200 dark:border-blue-900 shadow-2xl overflow-hidden flex flex-col max-h-[40dvh]`}
+                isFullscreen ? 'bottom-12' : 'bottom-12'
+              } inset-x-2.5 z-20 rounded-2xl bg-white/95 dark:bg-[#0E172E]/95 backdrop-blur-md border border-neutral-200 dark:border-blue-900 shadow-2xl overflow-hidden flex flex-col max-h-[38dvh]`}
             >
               {/* Compact Header */}
               <div className="px-2.5 pt-2 pb-1.5 flex items-start gap-2.5 shrink-0">
@@ -5116,14 +5229,8 @@ function StationsMapWorkspace({
             <div className="px-4 py-3 border-b border-neutral-100 dark:border-blue-950 flex items-center justify-between gap-2 text-xs font-bold text-neutral-900 dark:text-white">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="truncate">
-                  {lang === 'sw' ? 'Vituo vya OILCOM' : 'OILCOM Stations'} (
-                  {filteredStations.length + filteredOilcomPlaces.length})
+                  {lang === 'sw' ? 'Vituo vya OILCOM' : 'OILCOM Stations'}
                 </span>
-                {visibleDiscoveredPlaces.length > 0 && (
-                  <span className="text-[11px] font-semibold text-blue-700 dark:text-[#F5B800] shrink-0">
-                    +{visibleDiscoveredPlaces.length} Places
-                  </span>
-                )}
               </div>
               <button
                 type="button"

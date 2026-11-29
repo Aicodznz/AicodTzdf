@@ -1184,8 +1184,12 @@ export default function App() {
           guestRoute === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
         }`}
       >
-        {/* Tier 1: Deep Navy Utility Bar (scrolls naturally so sticky header stays compact on mobile) */}
-        <div className="bg-[#061A4D] text-white border-b border-white/10">
+        {/* Tier 1: Deep Navy Utility Bar (hidden on mobile stations view to maximize map height) */}
+        <div
+          className={`bg-[#061A4D] text-white border-b border-white/10 ${
+            guestRoute === 'stations' ? 'hidden lg:block' : ''
+          }`}
+        >
           <div className="w-full px-3 sm:px-6 lg:px-10 h-9 flex items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
             <div className="flex items-center gap-3 sm:gap-4 min-w-0 overflow-hidden">
               <button
@@ -1286,14 +1290,26 @@ export default function App() {
         >
           {/* Tier 2: Crisp White Main Navigation Bar */}
           <div className="relative text-neutral-900 dark:text-white">
-            <div className="relative z-10 w-full px-3 sm:px-6 lg:px-10 h-[60px] sm:h-[64px] flex items-center justify-between gap-2 sm:gap-6">
+            <div
+              className={`relative z-10 w-full px-3 sm:px-6 lg:px-10 flex items-center justify-between gap-2 sm:gap-6 ${
+                guestRoute === 'stations'
+                  ? 'h-11 sm:h-[64px]'
+                  : 'h-[60px] sm:h-[64px]'
+              }`}
+            >
               {/* Brand Wordmark */}
               <button
                 type="button"
                 onClick={() => handleGuestNavigate('home')}
                 className="flex items-center shrink-0 cursor-pointer relative z-20"
               >
-                <OilcomWordmark className="h-11 sm:h-12 lg:h-[52px]" />
+                <OilcomWordmark
+                  className={
+                    guestRoute === 'stations'
+                      ? 'h-7 sm:h-12 lg:h-[52px]'
+                      : 'h-11 sm:h-12 lg:h-[52px]'
+                  }
+                />
               </button>
 
               {/* Center Navigation Links (Desktop) */}
@@ -1359,14 +1375,32 @@ export default function App() {
               </nav>
 
               {/* Right Primary Sign In / Register CTA */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {guestRoute === 'stations' && (
+                  <button
+                    type="button"
+                    onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                    aria-label="Toggle theme"
+                    className="lg:hidden p-1.5 rounded-full bg-neutral-100 dark:bg-blue-950/60 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
+                  >
+                    {theme === 'light' ? (
+                      <Moon className="w-3.5 h-3.5" />
+                    ) : (
+                      <Sun className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     setPendingAuthRoute(null);
                     setShowAuthScreen(true);
                   }}
-                  className="px-3 sm:px-5 py-1.5 sm:py-2 rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white text-[11px] sm:text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.34)] transition-colors"
+                  className={`rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.34)] transition-colors ${
+                    guestRoute === 'stations'
+                      ? 'px-2.5 sm:px-5 py-1 sm:py-2 text-[11px] sm:text-[13px]'
+                      : 'px-3 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]'
+                  }`}
                 >
                   <UserIcon className="w-3.5 h-3.5" />
                   <span>{lang === 'sw' ? 'Ingia / Sajili' : 'Sign In / Register'}</span>
@@ -1376,11 +1410,11 @@ export default function App() {
           </div>
         </header>
 
-        {/* Public Page Content — Full-Bleed Edge-to-Edge (with curved mobile bottom nav clearance) */}
+        {/* Public Page Content — Full-Bleed Edge-to-Edge (with mobile bottom nav clearance on Stations) */}
         <main
           className={`flex-1 w-full min-w-0 p-0 ${
             guestRoute === 'stations'
-              ? 'min-h-0 flex flex-col pb-0'
+              ? 'min-h-0 flex flex-col pb-[56px] lg:pb-0'
               : 'pb-[74px] lg:pb-0'
           }`}
         >
@@ -1418,7 +1452,7 @@ export default function App() {
           )}
         </main>
 
-        {/* Modern Curved-Notch Mobile Bottom Navigation Bar */}
+        {/* Modern Mobile Bottom Navigation Bar */}
         <CurvedBottomNav
           ariaLabel={lang === 'sw' ? 'Menyu ya Chini' : 'Mobile Bottom Navigation'}
           activeId={guestRoute}
@@ -1793,7 +1827,11 @@ export default function App() {
           }`}
         >
           {/* 3-Zone Top Header Bar */}
-          <header className="h-14 lg:h-16 sticky top-0 z-30 bg-[#0B2A6F] lg:bg-white/95 lg:dark:bg-[#0B1326]/95 lg:backdrop-blur-md border-b border-white/10 lg:border-neutral-200 lg:dark:border-blue-950 px-3 sm:px-6 flex items-center justify-between gap-2">
+          <header
+            className={`${
+              route === 'stations' ? 'h-11 lg:h-16' : 'h-14 lg:h-16'
+            } sticky top-0 z-30 bg-[#0B2A6F] lg:bg-white/95 lg:dark:bg-[#0B1326]/95 lg:backdrop-blur-md border-b border-white/10 lg:border-neutral-200 lg:dark:border-blue-950 px-3 sm:px-6 flex items-center justify-between gap-2`}
+          >
             {/* Zone 1: Brand / Drawer Trigger */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-initial overflow-hidden">
               <button
@@ -1809,7 +1847,13 @@ export default function App() {
                 onClick={() => navigate(getDefaultRouteForRole(effectiveRole))}
                 className="lg:hidden flex items-center gap-1.5 cursor-pointer min-w-0 text-left overflow-hidden"
               >
-                <OilcomWordmark className="h-8 min-[400px]:h-9 max-w-full" />
+                <OilcomWordmark
+                  className={
+                    route === 'stations'
+                      ? 'h-7 min-[400px]:h-8 max-w-full'
+                      : 'h-8 min-[400px]:h-9 max-w-full'
+                  }
+                />
               </button>
               <span className="hidden lg:inline font-display font-bold text-sm text-neutral-900 dark:text-white truncate">
                 {navItems.find((n) => n.route === route)?.label || 'OILCOM'}
@@ -2100,7 +2144,7 @@ export default function App() {
           <main
             className={`flex-1 w-full mx-auto min-w-0 ${
               route === 'stations'
-                ? 'min-h-0 flex flex-col p-0 pb-0 max-w-none'
+                ? 'min-h-0 flex flex-col p-0 pb-[56px] lg:pb-0 max-w-none'
                 : route === 'home'
                   ? 'p-0 pb-[74px] lg:p-0 lg:pb-0 max-w-none'
                   : 'max-w-7xl p-2.5 sm:p-5 lg:p-7 pb-[82px] lg:pb-8'

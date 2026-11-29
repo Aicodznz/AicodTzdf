@@ -741,8 +741,24 @@ export async function createStationRecord(
   };
 }
 
-export function isValidSlideImageSource(raw: string): boolean {
+export function normalizeSlideImageInput(raw: string): string {
   const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('/assets/') ||
+    /^data:image\//i.test(trimmed) ||
+    /^https?:\/\//i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+export function isValidSlideImageSource(raw: string): boolean {
+  const trimmed = normalizeSlideImageInput(raw);
   if (trimmed.length < 5 || trimmed.length > 680000) return false;
   if (trimmed.startsWith('/assets/')) return true;
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
@@ -755,7 +771,10 @@ export function isValidSlideImageSource(raw: string): boolean {
 }
 
 export async function compressImageFileToDataUrl(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) {
+  const looksLikeImage =
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(file.name);
+  if (!looksLikeImage) {
     throw new Error('Faili lazima liwe picha (JPG, PNG, WEBP).');
   }
 
@@ -769,7 +788,7 @@ export async function compressImageFileToDataUrl(file: File): Promise<string> {
     });
 
     const maxBytes = 600000;
-    const dimSteps = [1400, 1120, 900];
+    const dimSteps = [1400, 1120, 880, 640];
     const qualitySteps = [0.85, 0.72, 0.58, 0.44, 0.34];
 
     for (const maxWidth of dimSteps) {
@@ -817,7 +836,7 @@ export async function createHomepageSlide(input: {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Ingia kama Admin kwanza.');
 
-  const cleanUrl = input.imageUrl.trim();
+  const cleanUrl = normalizeSlideImageInput(input.imageUrl);
   if (!isValidSlideImageSource(cleanUrl)) {
     throw new Error('Weka linki sahihi ya picha (https://...) au pakia picha halali.');
   }
@@ -869,7 +888,7 @@ export async function updateHomepageSlide(
   if (patch.title !== undefined) payload.title = patch.title.trim().slice(0, 120);
   if (patch.caption !== undefined) payload.caption = patch.caption.trim().slice(0, 200);
   if (patch.imageUrl !== undefined) {
-    const cleanUrl = patch.imageUrl.trim();
+    const cleanUrl = normalizeSlideImageInput(patch.imageUrl);
     if (!isValidSlideImageSource(cleanUrl)) {
       throw new Error('Linki au picha si sahihi.');
     }

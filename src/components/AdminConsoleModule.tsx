@@ -111,6 +111,7 @@ export function AdminConsoleModule({
 }: AdminConsoleModuleProps) {
   const [tab, setTab] = useState<
     | 'overview'
+    | 'media'
     | 'gis'
     | 'users'
     | 'businesses'
@@ -791,6 +792,7 @@ export function AdminConsoleModule({
         {(
           [
             ['overview', 'Analytics'],
+            ['media', lang === 'sw' ? 'Picha za Mbele' : 'Hero Photos'],
             ['gis', lang === 'sw' ? 'GIS & Upanuzi' : 'GIS Intelligence'],
             ['users', `Users (${users.length})`],
             ['businesses', `Businesses (${businesses.length})`],
@@ -2481,6 +2483,26 @@ export function AdminConsoleModule({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {tab === 'media' && (
+        <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
+                {lang === 'sw'
+                  ? 'Picha za Homepage (Pakia au Weka Linki)'
+                  : 'Homepage Hero Photos (Upload or Paste Link)'}
+              </h3>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                {lang === 'sw'
+                  ? 'Pakia picha moja au nyingi kutoka kifaa chako, au weka linki ya picha (https://...) ili kuonekana kwenye ukurasa wa mwanzo.'
+                  : 'Upload one or multiple photos from your device, or paste image URLs (https://...) to update the public homepage slideshow.'}
+              </p>
+            </div>
+          </div>
+          <HomepageSlidesManager lang={lang} slides={homepageSlides} />
         </div>
       )}
 
