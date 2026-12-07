@@ -2,6 +2,7 @@ export type UserRole =
   | 'customer'
   | 'business'
   | 'agent'
+  | 'pump_attendant'
   | 'station_manager'
   | 'gas_manager'
   | 'admin';
@@ -87,6 +88,7 @@ export interface Station {
   managerUid?: string;
   managerName?: string;
   managerEmail?: string;
+  attendantUids?: string[];
   isDemoData?: boolean;
   status: 'active' | 'maintenance' | 'inactive';
 }
@@ -163,6 +165,15 @@ export interface GasOrder {
   stationManagerUid?: string;
   orderKind: 'gas' | 'fuel';
   fulfillmentType: 'delivery' | 'pickup';
+  isEmergency?: boolean;
+  emergencyFeeTzs?: number;
+  vehicleDetails?: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  emergencyNotes?: string;
+  stationAttendantUids?: string[];
+  attendantUid?: string;
+  attendantName?: string;
   deliveryAddress: string;
   itemsSummary: string;
   itemsCount: number;
@@ -332,6 +343,7 @@ export interface SystemSettings {
 
 export type ProvisionedRole =
   | 'agent'
+  | 'pump_attendant'
   | 'station_manager'
   | 'gas_manager'
   | 'business'
@@ -399,6 +411,7 @@ export type AppRoute =
   | 'orders'
   | 'stations'
   | 'agent'
+  | 'pump_attendant'
   | 'station_manager'
   | 'admin'
   | 'profile';

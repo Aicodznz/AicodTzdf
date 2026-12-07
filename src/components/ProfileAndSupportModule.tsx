@@ -195,6 +195,7 @@ export function ProfileAndSupportModule({
                 ['admin', 'Admin'],
                 ['customer', 'Customer'],
                 ['agent', 'Wakala'],
+                ['pump_attendant', 'Mhudumu Pampu'],
                 ['station_manager', 'Meneja Mafuta'],
                 ['gas_manager', 'Meneja Gesi'],
                 ['business', 'Biashara'],

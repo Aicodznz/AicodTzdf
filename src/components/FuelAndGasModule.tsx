@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Banknote,
   Building2,
+  Car,
   CheckCircle2,
   Clock,
   Download,
@@ -55,6 +57,7 @@ interface FuelAndGasModuleProps {
   addresses: CustomerAddress[];
   vouchers: Voucher[];
   preselectedStationId?: string | null;
+  initialEmergency?: boolean;
   googleMapsApiKey: string;
   onOrderSuccess: (summary: {
     orderNumber: string;
@@ -127,13 +130,21 @@ export function FuelAndGasModule({
   addresses,
   vouchers,
   preselectedStationId,
+  initialEmergency = false,
   googleMapsApiKey,
   onOrderSuccess,
 }: FuelAndGasModuleProps) {
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [fulfillmentType, setFulfillmentType] = useState<'delivery' | 'pickup'>(
-    mode === 'fuel' ? 'pickup' : 'delivery'
+  const [isEmergency, setIsEmergency] = useState<boolean>(
+    mode === 'fuel' && initialEmergency
   );
+  const [fulfillmentType, setFulfillmentType] = useState<'delivery' | 'pickup'>(
+    mode === 'fuel' ? (initialEmergency ? 'delivery' : 'pickup') : 'delivery'
+  );
+  const [vehicleDetails, setVehicleDetails] = useState('');
+  const [emergencyNotes, setEmergencyNotes] = useState('');
+  const [gpsLat, setGpsLat] = useState<number | undefined>(undefined);
+  const [gpsLng, setGpsLng] = useState<number | undefined>(undefined);
   const [selectedStationId, setSelectedStationId] = useState(
     preselectedStationId || stations[0]?.id || ''
   );
@@ -177,6 +188,15 @@ export function FuelAndGasModule({
   } | null>(null);
 
   React.useEffect(() => {
+    if (mode !== 'fuel') {
+      setIsEmergency(false);
+    } else if (initialEmergency) {
+      setIsEmergency(true);
+      setFulfillmentType('delivery');
+    }
+  }, [mode, initialEmergency]);
+
+  React.useEffect(() => {
     if (preselectedStationId && stations.some((s) => s.id === preselectedStationId)) {
       setSelectedStationId(preselectedStationId);
     } else if (!selectedStationId && stations[0]?.id) {
@@ -212,6 +232,8 @@ export function FuelAndGasModule({
         }
         setSelectedStationId(closest.id);
         setNearestStationMeta({ name: closest.name, distanceKm: bestDist });
+        setGpsLat(lat);
+        setGpsLng(lng);
         const zone = findGisZoneForCoords(lat, lng);
         setMatchedGisZone(zone);
         if (!deliveryAddress.trim()) {
@@ -271,11 +293,14 @@ export function FuelAndGasModule({
     (sum, item) => sum + item.product.priceTzs * item.quantity,
     0
   );
+  const emergencyFeeTzs =
+    mode === 'fuel' && isEmergency && cart.length > 0 ? 10000 : 0;
+  const grossTotal = cartSubtotal + emergencyFeeTzs;
   const appliedDiscountTzs =
-    appliedVoucher && cartSubtotal > 0
-      ? Math.min(cartSubtotal, Math.max(0, appliedVoucher.discountTzs))
+    appliedVoucher && grossTotal > 0
+      ? Math.min(grossTotal, Math.max(0, appliedVoucher.discountTzs))
       : 0;
-  const cartTotal = Math.max(0, cartSubtotal - appliedDiscountTzs);
+  const cartTotal = Math.max(0, grossTotal - appliedDiscountTzs);
 
   const handleApplyVoucherCode = (codeToApply?: string) => {
     const clean = (codeToApply ?? voucherInput).trim().toUpperCase();
@@ -313,17 +338,28 @@ export function FuelAndGasModule({
       return;
     }
 
+    const effectiveFulfillment =
+      mode === 'fuel' && isEmergency ? 'delivery' : fulfillmentType;
     const station = stations.find((s) => s.id === selectedStationId);
     const resolvedAddress =
-      fulfillmentType === 'pickup'
+      effectiveFulfillment === 'pickup'
         ? `Pickup: ${station?.name || 'OILCOM Station'}`
         : deliveryAddress.trim();
 
-    if (fulfillmentType === 'delivery' && resolvedAddress.length < 4) {
+    if (effectiveFulfillment === 'delivery' && resolvedAddress.length < 4) {
       setErrorMsg(
         lang === 'sw'
-          ? 'Tafadhali weka anwani kamili ya kufikishiwa.'
-          : 'Please enter a valid delivery address.'
+          ? 'Tafadhali weka anwani au GPS ya mahali ulipo.'
+          : 'Please enter a valid delivery address or capture GPS.'
+      );
+      return;
+    }
+
+    if (mode === 'fuel' && isEmergency && vehicleDetails.trim().length < 2) {
+      setErrorMsg(
+        lang === 'sw'
+          ? 'Tafadhali weka aina ya gari au namba ya usajili (mfano Toyota Prado · T 123 ABC).'
+          : 'Please enter your vehicle make/plate for roadside emergency delivery.'
       );
       return;
     }
@@ -344,8 +380,15 @@ export function FuelAndGasModule({
         agentId: selectedDealerUid || '',
         stationId: selectedStationId || '',
         stationManagerUid: station?.managerUid || '',
+        stationAttendantUids: station?.attendantUids || [],
         orderKind: mode,
-        fulfillmentType,
+        fulfillmentType: effectiveFulfillment,
+        isEmergency: mode === 'fuel' && isEmergency,
+        emergencyFeeTzs,
+        vehicleDetails: mode === 'fuel' && isEmergency ? vehicleDetails : undefined,
+        gpsLat: mode === 'fuel' && isEmergency ? gpsLat : undefined,
+        gpsLng: mode === 'fuel' && isEmergency ? gpsLng : undefined,
+        emergencyNotes: mode === 'fuel' && isEmergency ? emergencyNotes : undefined,
         deliveryAddress: resolvedAddress,
         items: cart.map((c) => ({
           productId: c.product.id,
@@ -392,7 +435,7 @@ export function FuelAndGasModule({
     PAYMENT_OPTIONS.find((p) => p.id === paymentMethod) || PAYMENT_OPTIONS[0];
 
   return (
-    <div className={`space-y-3.5 sm:space-y-5 ${cart.length > 0 ? 'pb-20 lg:pb-0' : ''}`}>
+    <div className={`space-y-3.5 sm:space-y-5 ${cart.length > 0 ? 'pb-24 lg:pb-0' : ''}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
@@ -485,9 +528,14 @@ export function FuelAndGasModule({
       )}
 
       {cart.length > 0 && (
-        <a
-          href="#oilcom-checkout"
-          className="fixed bottom-[76px] inset-x-3 z-30 lg:hidden rounded-2xl bg-[#0B2A6F] text-white p-3 flex items-center justify-between gap-3 border border-[#F5B800]/70 shadow-2xl"
+        <button
+          type="button"
+          onClick={() =>
+            document
+              .getElementById('oilcom-checkout')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+          className="fixed bottom-[78px] inset-x-3 z-30 lg:hidden min-h-[48px] rounded-2xl bg-[#0B2A6F] text-white px-3.5 py-2.5 flex items-center justify-between gap-3 border border-[#F5B800]/70 shadow-2xl cursor-pointer active:scale-[0.99] transition-transform"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <ShoppingCart className="w-4 h-4 text-[#F5B800] shrink-0" />
@@ -499,14 +547,14 @@ export function FuelAndGasModule({
           <span className="px-3 py-1.5 rounded-xl bg-[#F5B800] text-[#0B2A6F] text-xs font-extrabold shrink-0">
             {t(lang, 'checkout')}
           </span>
-        </a>
+        </button>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-5 lg:gap-6 items-start">
         {/* Product Grid */}
         <div className="lg:col-span-2 space-y-3 sm:space-y-4 min-w-0">
           {mode === 'gas' && (
-            <div className="rounded-2xl bg-gradient-to-r from-[#081A4B] via-[#123B96] to-[#0B2A6F] text-white p-4 sm:p-5 border border-white/15 shadow-sm flex items-center justify-between gap-4 overflow-hidden">
+            <div className="rounded-2xl bg-gradient-to-r from-[#081A4B] via-[#123B96] to-[#0B2A6F] text-white p-3.5 sm:p-5 border border-white/15 shadow-sm flex items-center justify-between gap-3 sm:gap-4 overflow-hidden">
               <div className="min-w-0 space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#FFD028]">
                   O-GAS · OILCOM Tanzania
@@ -525,38 +573,111 @@ export function FuelAndGasModule({
               <img
                 src={OILCOM_LPG_CYLINDERS_SRC}
                 alt="O-GAS Cylinders 6kg 15kg 38kg"
-                className="h-32 sm:h-40 w-auto object-contain shrink-0 drop-shadow-[0_12px_26px_rgba(0,0,0,0.52)]"
+                className="h-24 sm:h-40 w-auto object-contain shrink-0 drop-shadow-[0_12px_26px_rgba(0,0,0,0.52)]"
               />
             </div>
           )}
 
           {mode === 'fuel' && (
-            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-semibold text-neutral-900 dark:text-white">
-                  {lang === 'sw' ? 'Kiasi cha Lita za Mafuta' : 'Fuel Volume (Liters)'}
-                </p>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  {lang === 'sw'
-                    ? 'Chagua lita za kuongeza kwenye kikapu mara moja'
-                    : 'Choose liter quantity when adding fuel vouchers'}
-                </p>
-              </div>
-              <div className="grid grid-cols-4 sm:flex items-center gap-2 w-full sm:w-auto">
-                {[10, 20, 40, 60].map((liters) => (
-                  <button
-                    key={liters}
-                    type="button"
-                    onClick={() => setFuelLiters(liters)}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition-colors cursor-pointer ${
-                      fuelLiters === liters
-                        ? 'bg-[#0B2A6F] text-[#F5B800]'
-                        : 'bg-neutral-100 dark:bg-blue-950/60 text-neutral-700 dark:text-neutral-300'
+            <div className="space-y-3">
+              {/* Standard vs Emergency Roadside Fuel Switcher */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEmergency(false);
+                    setFulfillmentType('pickup');
+                  }}
+                  className={`p-3.5 rounded-2xl border text-left transition-colors cursor-pointer flex items-start gap-3 ${
+                    !isEmergency
+                      ? 'bg-[#0B2A6F] text-white border-[#0B2A6F]'
+                      : 'bg-white dark:bg-[#0E172E] border-neutral-200 dark:border-blue-950 text-neutral-800 dark:text-neutral-200'
+                  }`}
+                >
+                  <Fuel
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      !isEmergency ? 'text-[#F5B800]' : 'text-[#0B2A6F] dark:text-[#F5B800]'
                     }`}
-                  >
-                    {liters}L
-                  </button>
-                ))}
+                  />
+                  <div className="min-w-0">
+                    <p className="font-display font-bold text-xs sm:text-sm">
+                      {lang === 'sw' ? 'Vocha ya Kituoni (Kawaida)' : 'Standard Station Fuel'}
+                    </p>
+                    <p
+                      className={`text-[11px] mt-0.5 ${
+                        !isEmergency ? 'text-blue-100/85' : 'text-neutral-500'
+                      }`}
+                    >
+                      {lang === 'sw'
+                        ? 'Lipia mafuta mapema na ujaze kituo cha OILCOM.'
+                        : 'Prepay Petrol or Diesel and refuel at any station.'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEmergency(true);
+                    setFulfillmentType('delivery');
+                  }}
+                  className={`p-3.5 rounded-2xl border text-left transition-colors cursor-pointer flex items-start gap-3 ${
+                    isEmergency
+                      ? 'bg-[#D92027] text-white border-[#D92027]'
+                      : 'bg-white dark:bg-[#0E172E] border-red-200 dark:border-red-900/60 text-neutral-800 dark:text-neutral-200'
+                  }`}
+                >
+                  <AlertTriangle
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      isEmergency ? 'text-[#FFD028]' : 'text-[#D92027]'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <p className="font-display font-bold text-xs sm:text-sm">
+                      {lang === 'sw'
+                        ? 'Mafuta ya Dharura Barabarani'
+                        : 'Emergency Fuel Delivery'}
+                    </p>
+                    <p
+                      className={`text-[11px] mt-0.5 ${
+                        isEmergency ? 'text-red-50/90' : 'text-neutral-500'
+                      }`}
+                    >
+                      {lang === 'sw'
+                        ? 'Umeishiwa mafuta barabarani? Tunakuletea ulipo (+10,000 TZS).'
+                        : 'Stranded out of fuel? Roadside jerrycan dispatch (+10,000 TZS).'}
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-neutral-900 dark:text-white">
+                    {lang === 'sw' ? 'Kiasi cha Lita za Mafuta' : 'Fuel Volume (Liters)'}
+                  </p>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {lang === 'sw'
+                      ? 'Chagua lita za kuongeza kwenye kikapu mara moja'
+                      : 'Choose liter quantity when adding fuel orders'}
+                  </p>
+                </div>
+                <div className="grid grid-cols-4 sm:flex items-center gap-2 w-full sm:w-auto">
+                  {[10, 20, 40, 60].map((liters) => (
+                    <button
+                      key={liters}
+                      type="button"
+                      onClick={() => setFuelLiters(liters)}
+                      className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-semibold text-center transition-colors cursor-pointer ${
+                        fuelLiters === liters
+                          ? 'bg-[#0B2A6F] text-[#F5B800]'
+                          : 'bg-neutral-100 dark:bg-blue-950/60 text-neutral-700 dark:text-neutral-300'
+                      }`}
+                    >
+                      {liters}L
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -609,7 +730,7 @@ export function FuelAndGasModule({
                       onClick={() =>
                         addToCart(product, mode === 'fuel' ? fuelLiters : 1)
                       }
-                      className="px-3 sm:px-3.5 py-2 rounded-xl bg-[#F5B800] hover:bg-[#e0a800] text-[#071A4A] font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#F5B800] hover:bg-[#e0a800] text-[#071A4A] font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {mode === 'fuel' ? `+ ${fuelLiters}L` : t(lang, 'addToCart')}
                     </button>
@@ -699,7 +820,7 @@ export function FuelAndGasModule({
                     <button
                       type="button"
                       onClick={() => updateQty(item.product.id, -1)}
-                      className="w-7 h-7 rounded-lg bg-neutral-100 dark:bg-blue-950 flex items-center justify-center cursor-pointer"
+                      className="w-9 h-9 rounded-lg bg-neutral-100 dark:bg-blue-950 flex items-center justify-center cursor-pointer"
                     >
                       {item.quantity === 1 ? (
                         <Trash2 className="w-3.5 h-3.5 text-red-500" />
@@ -713,7 +834,7 @@ export function FuelAndGasModule({
                     <button
                       type="button"
                       onClick={() => updateQty(item.product.id, 1)}
-                      className="w-7 h-7 rounded-lg bg-neutral-100 dark:bg-blue-950 flex items-center justify-center cursor-pointer"
+                      className="w-9 h-9 rounded-lg bg-neutral-100 dark:bg-blue-950 flex items-center justify-center cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -724,37 +845,97 @@ export function FuelAndGasModule({
           )}
 
           {/* Fulfillment selector */}
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
-              {lang === 'sw' ? 'Njia ya Kupokea' : 'Fulfillment Method'}
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setFulfillmentType('delivery')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
-                  fulfillmentType === 'delivery'
-                    ? 'bg-[#0B2A6F] text-[#F5B800] border-[#0B2A6F]'
-                    : 'border-neutral-200 dark:border-blue-950 text-neutral-600 dark:text-neutral-300'
-                }`}
-              >
-                <Truck className="w-3.5 h-3.5" />
-                {t(lang, 'delivery')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setFulfillmentType('pickup')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
-                  fulfillmentType === 'pickup'
-                    ? 'bg-[#0B2A6F] text-[#F5B800] border-[#0B2A6F]'
-                    : 'border-neutral-200 dark:border-blue-950 text-neutral-600 dark:text-neutral-300'
-                }`}
-              >
-                <Store className="w-3.5 h-3.5" />
-                {t(lang, 'pickup')}
-              </button>
+          {!(mode === 'fuel' && isEmergency) ? (
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+                {lang === 'sw' ? 'Njia ya Kupokea' : 'Fulfillment Method'}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFulfillmentType('delivery')}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    fulfillmentType === 'delivery'
+                      ? 'bg-[#0B2A6F] text-[#F5B800] border-[#0B2A6F]'
+                      : 'border-neutral-200 dark:border-blue-950 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  {t(lang, 'delivery')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFulfillmentType('pickup')}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    fulfillmentType === 'pickup'
+                      ? 'bg-[#0B2A6F] text-[#F5B800] border-[#0B2A6F]'
+                      : 'border-neutral-200 dark:border-blue-950 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  <Store className="w-3.5 h-3.5" />
+                  {t(lang, 'pickup')}
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-xl bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#D92027] dark:text-red-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  {lang === 'sw'
+                    ? 'Utaratibu wa Dharura Barabarani'
+                    : 'Emergency Roadside Dispatch'}
+                </span>
+                <button
+                  type="button"
+                  disabled={locatingStation}
+                  onClick={handleFindNearestStation}
+                  className="px-2.5 py-1 rounded-lg bg-[#D92027] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                >
+                  {locatingStation ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Navigation className="w-3 h-3" />
+                  )}
+                  <span>{lang === 'sw' ? 'Tuma GPS Yangu' : 'Share My GPS'}</span>
+                </button>
+              </div>
+
+              <div className="relative">
+                <Car className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  required={isEmergency}
+                  value={vehicleDetails}
+                  onChange={(e) => setVehicleDetails(e.target.value)}
+                  placeholder={
+                    lang === 'sw'
+                      ? 'Aina ya gari & Plate (mfano: Toyota IST · T 452 ABC)'
+                      : 'Vehicle & Plate (e.g. Toyota Prado · T 452 ABC)'
+                  }
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-red-200 dark:border-red-900 bg-white dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
+                />
+              </div>
+
+              <input
+                type="text"
+                value={emergencyNotes}
+                onChange={(e) => setEmergencyNotes(e.target.value)}
+                placeholder={
+                  lang === 'sw'
+                    ? 'Alama za eneo (mfano: Karibu na mataa ya Ubungo)'
+                    : 'Landmark / roadside notes (e.g. Near Ubungo lights)'
+                }
+                className="w-full px-3 py-2 rounded-xl border border-red-200 dark:border-red-900 bg-white dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
+              />
+
+              {typeof gpsLat === 'number' && typeof gpsLng === 'number' && (
+                <p className="text-[11px] font-mono-num text-red-800 dark:text-red-300">
+                  GPS: {gpsLat.toFixed(5)}, {gpsLng.toFixed(5)}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Preferred Fulfillment Station (shown for both delivery & pickup so station manager receives order) */}
           {stations.length > 0 && (
@@ -1015,11 +1196,29 @@ export function FuelAndGasModule({
           )}
 
           <div className="pt-3 border-t border-neutral-200 dark:border-blue-950 space-y-1.5">
+            {emergencyFeeTzs > 0 && (
+              <>
+                <div className="flex items-center justify-between text-xs text-neutral-500">
+                  <span>{lang === 'sw' ? 'Bei ya Mafuta' : 'Fuel Subtotal'}</span>
+                  <span className="font-mono-num">{formatTzs(cartSubtotal)}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs font-semibold text-[#D92027] dark:text-red-400">
+                  <span>
+                    {lang === 'sw'
+                      ? 'Ada ya Dharura Barabarani'
+                      : 'Emergency Roadside Dispatch Fee'}
+                  </span>
+                  <span className="font-mono-num">
+                    +{formatTzs(emergencyFeeTzs)}
+                  </span>
+                </div>
+              </>
+            )}
             {appliedDiscountTzs > 0 && (
               <>
                 <div className="flex items-center justify-between text-xs text-neutral-500">
                   <span>{lang === 'sw' ? 'Bei ya Awali' : 'Subtotal'}</span>
-                  <span className="font-mono-num">{formatTzs(cartSubtotal)}</span>
+                  <span className="font-mono-num">{formatTzs(grossTotal)}</span>
                 </div>
                 <div className="flex items-center justify-between text-xs font-semibold text-red-600 dark:text-red-400">
                   <span>
@@ -1060,6 +1259,8 @@ export function FuelAndGasModule({
         onClose={() => setMapPickerOpen(false)}
         onConfirm={({ street, city, lat, lng, gisZone }) => {
           setDeliveryAddress(`${street}, ${city}`.slice(0, 220));
+          setGpsLat(lat);
+          setGpsLng(lng);
           const resolvedZone =
             gisZone !== undefined ? gisZone : findGisZoneForCoords(lat, lng);
           setMatchedGisZone(resolvedZone);

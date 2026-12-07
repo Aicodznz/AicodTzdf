@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -191,21 +192,33 @@ export function OrdersAndPaymentsModule({
                 key={order.id}
                 className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col min-[420px]:flex-row items-start justify-between gap-2 sm:gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-mono-num text-[11px] sm:text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800] truncate">
-                      {order.orderNumber} · {order.orderKind.toUpperCase()} ·{' '}
-                      {order.fulfillmentType.toUpperCase()}
+                    <p className="font-mono-num text-[11px] sm:text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800] flex flex-wrap items-center gap-1.5">
+                      {order.isEmergency && (
+                        <span className="inline-flex items-center gap-1 text-[#D92027] dark:text-red-400">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          EMERGENCY FUEL ·
+                        </span>
+                      )}
+                      <span>
+                        {order.orderNumber} · {order.orderKind.toUpperCase()} ·{' '}
+                        {order.fulfillmentType.toUpperCase()}
+                      </span>
                     </p>
                     <h3 className="font-display font-bold text-sm sm:text-base text-neutral-900 dark:text-white mt-0.5 leading-snug">
                       {order.itemsSummary}
                     </h3>
                     <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 leading-snug">
                       {order.deliveryAddress} · {formatTimestamp(order.createdAt)}
+                      {order.vehicleDetails ? ` · ${order.vehicleDetails}` : ''}
+                      {order.attendantName
+                        ? ` · ${lang === 'sw' ? 'Mhudumu:' : 'Attendant:'} ${order.attendantName}`
+                        : ''}
                     </p>
                   </div>
 
-                  <div className="text-right shrink-0">
+                  <div className="min-[420px]:text-right shrink-0">
                     <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white whitespace-nowrap">
                       {formatTzs(order.totalTzs)}
                     </p>
@@ -291,7 +304,7 @@ export function OrdersAndPaymentsModule({
                           trackingOrderId === order.id ? null : order.id
                         )
                       }
-                      className="w-full sm:w-auto px-3 py-2 rounded-xl border border-[#0B2A6F]/20 dark:border-blue-900 bg-neutral-50 dark:bg-blue-950/40 text-xs font-semibold text-[#0B2A6F] dark:text-[#F5B800] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      className="min-h-[42px] sm:min-h-0 w-full sm:w-auto px-3 py-2 rounded-xl border border-[#0B2A6F]/20 dark:border-blue-900 bg-neutral-50 dark:bg-blue-950/40 text-xs font-semibold text-[#0B2A6F] dark:text-[#F5B800] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <MapPin className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">
@@ -311,7 +324,7 @@ export function OrdersAndPaymentsModule({
                     onClick={() => downloadOrderReceiptPdf(order, lang)}
                     className={`${
                       order.status === 'cancelled' ? 'col-span-2 sm:col-span-1' : ''
-                    } w-full sm:w-auto px-3 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
+                    } min-h-[42px] sm:min-h-0 w-full sm:w-auto px-3 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
                   >
                     <Download className="w-3.5 h-3.5 text-[#F5B800] shrink-0" />
                     <span>{lang === 'sw' ? 'Risiti (PDF)' : 'Receipt PDF'}</span>
@@ -322,7 +335,7 @@ export function OrdersAndPaymentsModule({
                       type="button"
                       disabled={busyId === order.id}
                       onClick={() => handleCancel(order)}
-                      className="col-span-2 sm:col-span-1 w-full sm:w-auto px-3 py-2 rounded-xl border border-red-200 dark:border-red-900 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer whitespace-nowrap"
+                      className="col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-0 w-full sm:w-auto px-3 py-2 rounded-xl border border-red-200 dark:border-red-900 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer whitespace-nowrap"
                     >
                       {lang === 'sw' ? 'Ghairi Oda' : 'Cancel Order'}
                     </button>

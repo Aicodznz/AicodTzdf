@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Camera,
   CheckCircle2,
@@ -1002,14 +1003,25 @@ export function StationManagerModule({
                   className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
-                      {ord.orderNumber} · {ord.orderKind.toUpperCase()} · {ord.status.toUpperCase()}
+                    <p className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] flex flex-wrap items-center gap-1.5">
+                      {ord.isEmergency && (
+                        <span className="inline-flex items-center gap-1 text-[#D92027] dark:text-red-400">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          EMERGENCY ·
+                        </span>
+                      )}
+                      <span>
+                        {ord.orderNumber} · {ord.orderKind.toUpperCase()} · {ord.status.toUpperCase()}
+                      </span>
                     </p>
                     <p className="font-semibold text-sm text-neutral-900 dark:text-white truncate mt-0.5">
                       {ord.itemsSummary}
                     </p>
                     <p className="text-neutral-500 truncate">
-                      {ord.customerName} · {ord.deliveryAddress}
+                      {ord.customerName}
+                      {ord.customerPhone ? ` (${ord.customerPhone})` : ''} · {ord.deliveryAddress}
+                      {ord.vehicleDetails ? ` · ${ord.vehicleDetails}` : ''}
+                      {ord.attendantName ? ` · Attendant: ${ord.attendantName}` : ''}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">

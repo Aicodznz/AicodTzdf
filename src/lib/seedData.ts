@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   doc,
   getDoc,
@@ -306,6 +307,7 @@ export async function ensureUserDocuments(
     | 'customer'
     | 'business'
     | 'agent'
+    | 'pump_attendant'
     | 'station_manager'
     | 'gas_manager'
     | 'admin' = isBootstrappedAdmin ? 'admin' : 'customer';
@@ -398,6 +400,20 @@ export async function ensureUserDocuments(
             });
           } catch (err) {
             console.error('Auto-claim station manager error:', err);
+          }
+        }
+
+        if (
+          provision.role === 'pump_attendant' &&
+          provision.assignedStationId
+        ) {
+          try {
+            await updateDoc(doc(db, 'stations', provision.assignedStationId), {
+              attendantUids: arrayUnion(uid),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (err) {
+            console.error('Auto-claim pump attendant station error:', err);
           }
         }
 

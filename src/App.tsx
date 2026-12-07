@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
+  arrayUnion,
   collection,
   doc,
   onSnapshot,
   query,
+  serverTimestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -50,6 +52,7 @@ import {
 } from './components/OilcomBrand';
 import { OrdersAndPaymentsModule } from './components/OrdersAndPaymentsModule';
 import { ProfileAndSupportModule } from './components/ProfileAndSupportModule';
+import { PumpAttendantModule } from './components/PumpAttendantModule';
 import { OfflineIndicator, PWAInstallButton } from './components/PwaControls';
 import { RewardsModule } from './components/RewardsModule';
 import { StationManagerModule } from './components/StationManagerModule';
@@ -130,6 +133,8 @@ function getDefaultRouteForRole(role: UserRole): AppRoute {
   switch (role) {
     case 'agent':
       return 'agent';
+    case 'pump_attendant':
+      return 'pump_attendant';
     case 'station_manager':
     case 'gas_manager':
       return 'station_manager';
@@ -159,6 +164,7 @@ export default function App() {
   const [showAuthScreen, setShowAuthScreen] = useState(false);
   const [pendingAuthRoute, setPendingAuthRoute] = useState<AppRoute | null>(null);
   const [preselectedStationId, setPreselectedStationId] = useState<string | null>(null);
+  const [fuelEmergencyMode, setFuelEmergencyMode] = useState(false);
   const [ephemeralSelectedStation, setEphemeralSelectedStation] = useState<Station | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -192,6 +198,7 @@ export default function App() {
   const [orders, setOrders] = useState<GasOrder[]>([]);
   const [agentOrders, setAgentOrders] = useState<GasOrder[]>([]);
   const [managerOrders, setManagerOrders] = useState<GasOrder[]>([]);
+  const [attendantOrders, setAttendantOrders] = useState<GasOrder[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
   const [agentDeliveries, setAgentDeliveries] = useState<DeliveryRecord[]>([]);
@@ -413,6 +420,7 @@ export default function App() {
       setOrders([]);
       setAgentOrders([]);
       setManagerOrders([]);
+      setAttendantOrders([]);
       setPayments([]);
       setDeliveries([]);
       setAgentDeliveries([]);
@@ -436,6 +444,7 @@ export default function App() {
     const isBAdmin = bootstrappedAdmin;
     const isCustomerOrAdmin = trueRole === 'customer' || isBAdmin;
     const isAgent = trueRole === 'agent';
+    const isPumpAttendant = trueRole === 'pump_attendant';
     const isManager = trueRole === 'station_manager' || trueRole === 'gas_manager';
     const isBusinessOrAdmin = trueRole === 'business' || isBAdmin;
     const unsubs: (() => void)[] = [];
@@ -652,7 +661,7 @@ export default function App() {
       setAgentOrders([]);
     }
 
-    if (isAgent || (isManager && !isBAdmin)) {
+    if (isAgent || (isManager && !isBAdmin) || (isPumpAttendant && !isBAdmin)) {
       unsubs.push(
         onSnapshot(
           query(collection(db, 'deliveries'), where('agentUid', '==', uid)),
@@ -755,6 +764,50 @@ export default function App() {
       if (!isBAdmin) {
         setStationStaff([]);
       }
+    }
+
+    if (isPumpAttendant && !isBAdmin) {
+      let byStationList: GasOrder[] = [];
+      let byClaimedList: GasOrder[] = [];
+      const syncAttendantOrders = () => {
+        const merged = new Map<string, GasOrder>();
+        byStationList.forEach((o) => merged.set(o.id, o));
+        byClaimedList.forEach((o) => merged.set(o.id, o));
+        setAttendantOrders(sortByCreatedDesc(Array.from(merged.values())));
+      };
+
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(db, 'gas_orders'),
+            where('stationAttendantUids', 'array-contains', uid)
+          ),
+          (snap) => {
+            byStationList = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<GasOrder, 'id'>),
+            }));
+            syncAttendantOrders();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'gas_orders/attendant_station')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'gas_orders'), where('attendantUid', '==', uid)),
+          (snap) => {
+            byClaimedList = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<GasOrder, 'id'>),
+            }));
+            syncAttendantOrders();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'gas_orders/attendant_claimed')
+        )
+      );
+    } else {
+      setAttendantOrders([]);
     }
 
     if (isBusinessOrAdmin) {
@@ -947,6 +1000,23 @@ export default function App() {
     };
   }, [authReady, fbUser, bootstrappedAdmin, trueRole, profileLoaded]);
 
+  // Auto-sync Pump Attendant UID onto their assigned station's attendantUids array
+  useEffect(() => {
+    if (!authReady || !fbUser || trueRole !== 'pump_attendant') return;
+    const assignedId = userDoc?.assignedStationId;
+    if (!assignedId) return;
+    const st = stations.find((s) => s.id === assignedId);
+    if (!st || st.isDemoData) return;
+    if (Array.isArray(st.attendantUids) && st.attendantUids.includes(fbUser.uid)) return;
+
+    updateDoc(doc(db, 'stations', assignedId), {
+      attendantUids: arrayUnion(fbUser.uid),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Station rules require isPumpAttendantOfStation(stationId); retry automatically if doc updates
+    });
+  }, [authReady, fbUser, trueRole, userDoc?.assignedStationId, stations]);
+
   const effectiveUser: OilcomUser | null = useMemo(() => {
     if (!fbUser) return null;
     if (userDoc) return userDoc;
@@ -975,8 +1045,9 @@ export default function App() {
     orders.forEach((o) => map.set(o.id, o));
     agentOrders.forEach((o) => map.set(o.id, o));
     managerOrders.forEach((o) => map.set(o.id, o));
+    attendantOrders.forEach((o) => map.set(o.id, o));
     return sortByCreatedDesc(Array.from(map.values()));
-  }, [orders, agentOrders, managerOrders]);
+  }, [orders, agentOrders, managerOrders, attendantOrders]);
 
   const mergedDeliveries = useMemo(() => {
     const map = new Map<string, DeliveryRecord>();
@@ -1005,6 +1076,12 @@ export default function App() {
       { route: 'orders', label: t(lang, 'navOrders'), icon: Truck, roles: ['customer', 'admin'] },
       { route: 'stations', label: t(lang, 'navStations'), icon: MapPin, roles: ['customer', 'admin'] },
       {
+        route: 'pump_attendant',
+        label: t(lang, 'navPumpAttendant'),
+        icon: Fuel,
+        roles: ['pump_attendant', 'admin'],
+      },
+      {
         route: 'station_manager',
         label: t(lang, 'navStationManager'),
         icon: Building2,
@@ -1017,7 +1094,15 @@ export default function App() {
         route: 'profile',
         label: t(lang, 'navProfile'),
         icon: UserIcon,
-        roles: ['customer', 'business', 'agent', 'station_manager', 'gas_manager', 'admin'],
+        roles: [
+          'customer',
+          'business',
+          'agent',
+          'pump_attendant',
+          'station_manager',
+          'gas_manager',
+          'admin',
+        ],
       },
     ];
     return all.filter((item) => item.roles.includes(effectiveRole));
@@ -1184,12 +1269,8 @@ export default function App() {
           guestRoute === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
         }`}
       >
-        {/* Tier 1: Deep Navy Utility Bar (hidden on mobile stations view to maximize map height) */}
-        <div
-          className={`bg-[#061A4D] text-white border-b border-white/10 ${
-            guestRoute === 'stations' ? 'hidden lg:block' : ''
-          }`}
-        >
+        {/* Tier 1: Deep Navy Utility Bar (desktop/tablet only — keeps mobile sticky height <= 15%) */}
+        <div className="hidden sm:block bg-[#061A4D] text-white border-b border-white/10">
           <div className="w-full px-3 sm:px-6 lg:px-10 h-9 flex items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
             <div className="flex items-center gap-3 sm:gap-4 min-w-0 overflow-hidden">
               <button
@@ -1293,8 +1374,8 @@ export default function App() {
             <div
               className={`relative z-10 w-full px-3 sm:px-6 lg:px-10 flex items-center justify-between gap-2 sm:gap-6 ${
                 guestRoute === 'stations'
-                  ? 'h-11 sm:h-[64px]'
-                  : 'h-[60px] sm:h-[64px]'
+                  ? 'h-12 sm:h-[64px]'
+                  : 'h-[52px] sm:h-[64px]'
               }`}
             >
               {/* Brand Wordmark */}
@@ -1307,7 +1388,7 @@ export default function App() {
                   className={
                     guestRoute === 'stations'
                       ? 'h-7 sm:h-12 lg:h-[52px]'
-                      : 'h-11 sm:h-12 lg:h-[52px]'
+                      : 'h-8 min-[390px]:h-9 sm:h-12 lg:h-[52px]'
                   }
                 />
               </button>
@@ -1374,35 +1455,37 @@ export default function App() {
                 </button>
               </nav>
 
-              {/* Right Primary Sign In / Register CTA */}
+              {/* Right Compact Mobile Controls + Primary Sign In / Register CTA */}
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                {guestRoute === 'stations' && (
-                  <button
-                    type="button"
-                    onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                    aria-label="Toggle theme"
-                    className="lg:hidden p-1.5 rounded-full bg-neutral-100 dark:bg-blue-950/60 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
-                  >
-                    {theme === 'light' ? (
-                      <Moon className="w-3.5 h-3.5" />
-                    ) : (
-                      <Sun className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
+                  aria-label="Toggle language"
+                  className="sm:hidden min-h-[36px] px-2 rounded-full bg-neutral-100 dark:bg-blue-950/60 text-[#0B2A6F] dark:text-[#F5B800] text-[11px] font-bold cursor-pointer transition-colors"
+                >
+                  {lang.toUpperCase()}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                  aria-label="Toggle theme"
+                  className="sm:hidden min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-neutral-100 dark:bg-blue-950/60 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
+                >
+                  {theme === 'light' ? (
+                    <Moon className="w-3.5 h-3.5" />
+                  ) : (
+                    <Sun className="w-3.5 h-3.5" />
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setPendingAuthRoute(null);
                     setShowAuthScreen(true);
                   }}
-                  className={`rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.34)] transition-colors ${
-                    guestRoute === 'stations'
-                      ? 'px-2.5 sm:px-5 py-1 sm:py-2 text-[11px] sm:text-[13px]'
-                      : 'px-3 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]'
-                  }`}
+                  className="rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.34)] transition-colors min-h-[36px] sm:min-h-0 px-3 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]"
                 >
-                  <UserIcon className="w-3.5 h-3.5" />
+                  <UserIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{lang === 'sw' ? 'Ingia / Sajili' : 'Sign In / Register'}</span>
                 </button>
               </div>
@@ -1410,12 +1493,12 @@ export default function App() {
           </div>
         </header>
 
-        {/* Public Page Content — Full-Bleed Edge-to-Edge (with mobile bottom nav clearance on Stations) */}
+        {/* Public Page Content — Full-Bleed Edge-to-Edge (with mobile bottom nav clearance) */}
         <main
           className={`flex-1 w-full min-w-0 p-0 ${
             guestRoute === 'stations'
-              ? 'min-h-0 flex flex-col pb-[56px] lg:pb-0'
-              : 'pb-[74px] lg:pb-0'
+              ? 'min-h-0 flex flex-col pb-[58px] lg:pb-0'
+              : 'pb-[82px] lg:pb-0'
           }`}
         >
           {guestRoute === 'home' ? (
@@ -1430,6 +1513,11 @@ export default function App() {
               stations={stations}
               homepageSlides={homepageSlides}
               onNavigate={handleGuestNavigate}
+              onRequestEmergencyFuel={() => {
+                setFuelEmergencyMode(true);
+                setPendingAuthRoute('fuel');
+                setShowAuthScreen(true);
+              }}
               onOpenAuth={() => {
                 setPendingAuthRoute(null);
                 setShowAuthScreen(true);
@@ -1512,6 +1600,9 @@ export default function App() {
 
   const navigate = (next: AppRoute) => {
     if (!navItems.some((n) => n.route === next)) return;
+    if (next !== 'fuel') {
+      setFuelEmergencyMode(false);
+    }
     setRoute(next);
     setMobileDrawerOpen(false);
     setSearchOpen(false);
@@ -1648,6 +1739,7 @@ export default function App() {
               'stations',
             ];
             const opsRoutes: AppRoute[] = [
+              'pump_attendant',
               'station_manager',
               'agent',
               'business',
@@ -1829,16 +1921,16 @@ export default function App() {
           {/* 3-Zone Top Header Bar */}
           <header
             className={`${
-              route === 'stations' ? 'h-11 lg:h-16' : 'h-14 lg:h-16'
-            } sticky top-0 z-30 bg-[#0B2A6F] lg:bg-white/95 lg:dark:bg-[#0B1326]/95 lg:backdrop-blur-md border-b border-white/10 lg:border-neutral-200 lg:dark:border-blue-950 px-3 sm:px-6 flex items-center justify-between gap-2`}
+              route === 'stations' ? 'h-11 lg:h-16' : 'h-[52px] sm:h-14 lg:h-16'
+            } sticky top-0 z-30 bg-[#0B2A6F] lg:bg-white/95 lg:dark:bg-[#0B1326]/95 lg:backdrop-blur-md border-b border-white/10 lg:border-neutral-200 lg:dark:border-blue-950 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-2`}
           >
             {/* Zone 1: Brand / Drawer Trigger */}
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-initial overflow-hidden">
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1 lg:flex-initial overflow-hidden">
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(true)}
                 aria-label="Open menu"
-                className="lg:hidden p-1.5 rounded-lg text-white hover:bg-white/10 cursor-pointer shrink-0"
+                className="lg:hidden min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-white hover:bg-white/10 cursor-pointer shrink-0"
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -1850,8 +1942,8 @@ export default function App() {
                 <OilcomWordmark
                   className={
                     route === 'stations'
-                      ? 'h-7 min-[400px]:h-8 max-w-full'
-                      : 'h-8 min-[400px]:h-9 max-w-full'
+                      ? 'h-6 min-[390px]:h-7 max-w-full'
+                      : 'h-7 min-[390px]:h-8 max-w-full'
                   }
                 />
               </button>
@@ -1883,14 +1975,14 @@ export default function App() {
                   setSearchOpen(true);
                 }}
                 aria-label="Search"
-                className="sm:hidden p-2 rounded-lg bg-white/10 text-white hover:bg-white/15 cursor-pointer shrink-0"
+                className="sm:hidden min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/15 cursor-pointer shrink-0"
               >
                 <Search className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
-                className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-white/10 lg:bg-neutral-100 lg:dark:bg-[#0E172E] text-white lg:text-neutral-800 lg:dark:text-neutral-200 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[38px] lg:min-h-0 px-2 sm:px-2.5 py-1.5 rounded-lg bg-white/10 lg:bg-neutral-100 lg:dark:bg-[#0E172E] text-white lg:text-neutral-800 lg:dark:text-neutral-200 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Globe className="w-3.5 h-3.5 text-[#F5B800]" />
                 {lang.toUpperCase()}
@@ -1899,7 +1991,7 @@ export default function App() {
                 type="button"
                 onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
                 aria-label="Toggle theme"
-                className="p-2 rounded-lg bg-white/10 lg:bg-neutral-100 lg:dark:bg-[#0E172E] text-white lg:text-neutral-800 lg:dark:text-neutral-200 cursor-pointer shrink-0"
+                className="min-h-[38px] min-w-[38px] lg:min-h-0 lg:min-w-0 flex items-center justify-center p-2 rounded-lg bg-white/10 lg:bg-neutral-100 lg:dark:bg-[#0E172E] text-white lg:text-neutral-800 lg:dark:text-neutral-200 cursor-pointer shrink-0"
               >
                 {theme === 'light' ? (
                   <Moon className="w-4 h-4 text-[#F5B800]" />
@@ -1914,11 +2006,11 @@ export default function App() {
                   setNotifOpen((prev) => !prev);
                 }}
                 aria-label="Notifications"
-                className="relative p-2 rounded-lg bg-white/10 lg:bg-neutral-100 lg:dark:bg-[#0E172E] text-white lg:text-neutral-800 lg:dark:text-neutral-200 cursor-pointer shrink-0"
+                className="relative min-h-[38px] min-w-[38px] lg:min-h-0 lg:min-w-0 flex items-center justify-center p-2 rounded-lg bg-white/10 lg:bg-neutral-100 lg:dark:bg-[#0E172E] text-white lg:text-neutral-800 lg:dark:text-neutral-200 cursor-pointer shrink-0"
               >
                 <Bell className="w-4 h-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#D92027] text-white text-[10px] font-bold flex items-center justify-center font-mono-num">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#D92027] text-white text-[10px] font-bold flex items-center justify-center font-mono-num">
                     {unreadCount}
                   </span>
                 )}
@@ -2144,10 +2236,10 @@ export default function App() {
           <main
             className={`flex-1 w-full mx-auto min-w-0 ${
               route === 'stations'
-                ? 'min-h-0 flex flex-col p-0 pb-[56px] lg:pb-0 max-w-none'
+                ? 'min-h-0 flex flex-col p-0 pb-[58px] lg:pb-0 max-w-none'
                 : route === 'home'
-                  ? 'p-0 pb-[74px] lg:p-0 lg:pb-0 max-w-none'
-                  : 'max-w-7xl p-2.5 sm:p-5 lg:p-7 pb-[82px] lg:pb-8'
+                  ? 'p-0 pb-[84px] lg:p-0 lg:pb-0 max-w-none'
+                  : 'max-w-7xl p-3 sm:p-5 lg:p-7 pb-[92px] lg:pb-8'
             }`}
           >
             {route === 'home' && (effectiveRole === 'customer' || effectiveRole === 'admin') && (
@@ -2165,6 +2257,12 @@ export default function App() {
                   bootstrappedAdmin ? adminHomepageSlides : homepageSlides
                 }
                 onNavigate={navigate}
+                onRequestEmergencyFuel={() => {
+                  setFuelEmergencyMode(true);
+                  setRoute('fuel');
+                  setMobileDrawerOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
               />
             )}
 
@@ -2185,6 +2283,7 @@ export default function App() {
                   addresses={addresses}
                   vouchers={vouchers}
                   preselectedStationId={preselectedStationId}
+                  initialEmergency={route === 'fuel' ? fuelEmergencyMode : false}
                   googleMapsApiKey={googleMapsApiKey}
                   onOrderSuccess={() => {
                     // Keep user on confirmation banner; Orders tab updates in real time
@@ -2244,6 +2343,19 @@ export default function App() {
                   effectiveRole={effectiveRole}
                   stations={stations}
                   staff={stationStaff}
+                  orders={mergedOrders}
+                  deliveries={mergedDeliveries}
+                  settings={settings}
+                />
+              )}
+
+            {route === 'pump_attendant' &&
+              (effectiveRole === 'pump_attendant' || effectiveRole === 'admin') && (
+                <PumpAttendantModule
+                  lang={lang}
+                  user={effectiveUser}
+                  effectiveRole={effectiveRole}
+                  stations={stations}
                   orders={mergedOrders}
                   deliveries={mergedDeliveries}
                   settings={settings}
@@ -2346,15 +2458,20 @@ export default function App() {
                         { id: 'agent', label: t(lang, 'navAgent'), icon: Store },
                         { id: 'profile', label: t(lang, 'navProfile'), icon: UserIcon },
                       ]
-                    : effectiveRole === 'station_manager' || effectiveRole === 'gas_manager'
+                    : effectiveRole === 'pump_attendant'
                       ? [
-                          { id: 'station_manager', label: t(lang, 'navStationManager'), icon: Building2 },
+                          { id: 'pump_attendant', label: t(lang, 'navPumpAttendant'), icon: Fuel },
                           { id: 'profile', label: t(lang, 'navProfile'), icon: UserIcon },
                         ]
-                      : [
-                          { id: 'business', label: t(lang, 'navBusiness'), icon: Briefcase },
-                          { id: 'profile', label: t(lang, 'navProfile'), icon: UserIcon },
-                        ];
+                      : effectiveRole === 'station_manager' || effectiveRole === 'gas_manager'
+                        ? [
+                            { id: 'station_manager', label: t(lang, 'navStationManager'), icon: Building2 },
+                            { id: 'profile', label: t(lang, 'navProfile'), icon: UserIcon },
+                          ]
+                        : [
+                            { id: 'business', label: t(lang, 'navBusiness'), icon: Briefcase },
+                            { id: 'profile', label: t(lang, 'navProfile'), icon: UserIcon },
+                          ];
 
             return (
               <CurvedBottomNav

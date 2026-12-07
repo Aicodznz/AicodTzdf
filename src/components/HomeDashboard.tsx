@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   Briefcase,
   Check,
@@ -60,6 +61,7 @@ interface HomeDashboardProps {
   adminHomepageSlides?: HomepageSlide[];
   onNavigate: (route: AppRoute) => void;
   onOpenAuth?: () => void;
+  onRequestEmergencyFuel?: () => void;
 }
 
 export function HomeDashboard({
@@ -75,6 +77,7 @@ export function HomeDashboard({
   adminHomepageSlides,
   onNavigate,
   onOpenAuth,
+  onRequestEmergencyFuel,
 }: HomeDashboardProps) {
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [slidesModalOpen, setSlidesModalOpen] = useState(false);
@@ -297,6 +300,16 @@ export function HomeDashboard({
       roles: ['agent', 'admin'],
     },
     {
+      route: 'pump_attendant',
+      title: t(lang, 'navPumpAttendant'),
+      desc:
+        lang === 'sw'
+          ? 'Hudumia wateja wa pampu, vocha za mafuta na dharura barabarani.'
+          : 'Serve forecourt customers, verify fuel vouchers & dispatch emergency fuel.',
+      icon: <Fuel className="w-5 h-5 text-[#D92027] dark:text-red-400" />,
+      roles: ['pump_attendant', 'admin'],
+    },
+    {
       route: 'admin',
       title: t(lang, 'navAdmin'),
       desc:
@@ -385,7 +398,7 @@ export function HomeDashboard({
         />
 
         {/* Hero Inner Content Container */}
-        <div className="relative z-10 w-full px-3.5 sm:px-6 lg:px-10 pt-6 sm:pt-7 lg:pt-8 pb-4 sm:pb-5 flex flex-col justify-between gap-4 sm:min-h-[430px] lg:min-h-[468px]">
+        <div className="relative z-10 w-full px-3.5 sm:px-6 lg:px-10 pt-4 sm:pt-7 lg:pt-8 pb-3.5 sm:pb-5 flex flex-col justify-between gap-3 sm:gap-4 sm:min-h-[430px] lg:min-h-[468px]">
           {/* Top Bar inside Hero: Signed-In Profile Badge + Slideshow Arrows + Admin Media Control */}
           {(!isGuest || heroSlides.length > 1 || effectiveRole === 'admin') && (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -492,8 +505,8 @@ export function HomeDashboard({
 
             <div className="space-y-1">
               <h1
-                className="font-display font-extrabold tracking-tight leading-[1.08] text-white drop-shadow-[0_4px_14px_rgba(3,14,52,0.45)]"
-                style={{ fontSize: 'clamp(1.75rem, 3.6vw, 3.1rem)' }}
+                className="font-display font-extrabold tracking-tight leading-[1.08] text-white text-balance drop-shadow-[0_4px_14px_rgba(3,14,52,0.45)]"
+                style={{ fontSize: 'clamp(1.65rem, 3.6vw, 3.1rem)' }}
               >
                 {lang === 'sw' ? (
                   <>
@@ -519,7 +532,7 @@ export function HomeDashboard({
               <button
                 type="button"
                 onClick={() => onNavigate('gas')}
-                className="px-3.5 sm:px-5 py-2.5 rounded-full bg-[#D92027] hover:bg-[#b81b21] border border-white/25 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_18px_rgba(217,32,39,0.45)]"
+                className="min-h-[44px] sm:min-h-0 px-3.5 sm:px-5 py-2.5 rounded-full bg-[#D92027] hover:bg-[#b81b21] border border-white/25 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_18px_rgba(217,32,39,0.45)]"
               >
                 <Fuel className="w-4 h-4 text-white shrink-0" />
                 <span>{lang === 'sw' ? 'Huduma Zetu' : 'Our Services'}</span>
@@ -529,7 +542,7 @@ export function HomeDashboard({
               <button
                 type="button"
                 onClick={() => onNavigate('stations')}
-                className="px-3.5 sm:px-5 py-2.5 rounded-full bg-[#072166]/70 hover:bg-[#0B2A6F]/90 backdrop-blur-sm border border-white/70 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-md"
+                className="min-h-[44px] sm:min-h-0 px-3.5 sm:px-5 py-2.5 rounded-full bg-[#072166]/70 hover:bg-[#0B2A6F]/90 backdrop-blur-sm border border-white/70 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-md"
               >
                 <MapPin className="w-4 h-4 text-[#FFD028] shrink-0" />
                 <span>{lang === 'sw' ? 'Tazama Vituo' : 'View Stations'}</span>
@@ -537,9 +550,9 @@ export function HomeDashboard({
             </div>
           </div>
 
-          {/* Mobile Crisp 16:9 Showcase Photo Frame (Prevents Cropped Pillar Zoom Behind Text) */}
+          {/* Mobile Crisp 2:1 Showcase Photo Frame (Prevents Cropped Pillar Zoom & Keeps Dock High) */}
           {activeSlide && (!heroImgFailed || effectiveRole === 'admin') && (
-            <div className="sm:hidden relative rounded-2xl overflow-hidden border border-white/25 shadow-xl aspect-[16/9] bg-[#061A4D]">
+            <div className="sm:hidden relative rounded-2xl overflow-hidden border border-white/25 shadow-xl aspect-[2/1] bg-[#061A4D]">
               {!heroImgFailed ? (
                 <img
                   key={`mobile-${activeSlide.id}`}
@@ -623,10 +636,10 @@ export function HomeDashboard({
                     key={item.route}
                     type="button"
                     onClick={() => onNavigate(item.route)}
-                    className={`group rounded-xl bg-white/[0.06] hover:bg-white/[0.15] border border-white/15 hover:border-[#FFD028]/75 transition-colors cursor-pointer ${
+                    className={`group rounded-xl bg-white/[0.06] hover:bg-white/[0.15] border border-white/15 hover:border-[#FFD028]/75 active:scale-[0.98] transition-all cursor-pointer ${
                       isLast
-                        ? 'col-span-2 lg:col-span-1 flex items-center text-left px-3 py-2.5 gap-2.5'
-                        : 'flex flex-col sm:flex-row items-center text-center sm:text-left px-2 sm:px-3 py-2.5 sm:py-2 gap-1.5 sm:gap-2.5'
+                        ? 'col-span-2 lg:col-span-1 flex items-center text-left px-3 py-2.5 min-h-[56px] sm:min-h-0 gap-2.5'
+                        : 'flex flex-col sm:flex-row items-center text-center sm:text-left px-2 sm:px-3 py-2.5 sm:py-2 min-h-[78px] sm:min-h-0 gap-1.5 sm:gap-2.5'
                     }`}
                   >
                     <span
@@ -679,13 +692,13 @@ export function HomeDashboard({
                 <button
                   type="button"
                   onClick={() => setAboutModalOpen(true)}
-                  className="px-4 py-1.5 rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors shadow-xs"
+                  className="min-h-[40px] sm:min-h-0 px-4 py-1.5 rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors shadow-xs"
                 >
                   <span>{lang === 'sw' ? 'Soma Zaidi' : 'Read More'}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
-                <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-semibold tabular-nums">
-                  {stations.length}+ {lang === 'sw' ? 'Vituo' : 'Hubs'} · 24/7
+                <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-semibold">
+                  {lang === 'sw' ? 'Huduma 24/7' : '24/7 Service'}
                 </span>
               </div>
             </div>
@@ -876,6 +889,43 @@ export function HomeDashboard({
             <path d="M25,56 C75,18 125,4 180,0 L180,56 Z" fill="#FFD028" />
             <path d="M55,56 C100,24 140,12 180,10 L180,56 Z" fill="#D92027" />
           </svg>
+        </section>
+      )}
+
+      {/* Emergency Fuel Delivery Quick Action Strip (Customers & Admin) */}
+      {(effectiveRole === 'customer' || effectiveRole === 'admin') && (
+        <section className="px-3.5 sm:px-6 lg:px-10 py-3 sm:py-2.5 bg-gradient-to-r from-[#8F1116] via-[#D92027] to-[#9E141A] text-white border-b border-red-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-4 h-4 text-[#FFD028]" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-display font-bold text-xs sm:text-sm text-white leading-snug">
+                {lang === 'sw'
+                  ? 'Umeishiwa Mafuta Barabarani? Omba Emergency Fuel Delivery'
+                  : 'Stranded Without Fuel? Request Emergency Fuel Delivery'}
+              </p>
+              <p className="text-[11px] text-red-100/90 leading-snug mt-0.5 sm:truncate">
+                {lang === 'sw'
+                  ? 'Tuma GPS yako na namba ya gari — mhudumu wa kituo cha OILCOM atakuletea mafuta haraka.'
+                  : 'Share your GPS pin & vehicle plate — the nearest OILCOM station pump attendant dispatches fast.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onRequestEmergencyFuel
+                ? onRequestEmergencyFuel()
+                : onNavigate('fuel')
+            }
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 rounded-full bg-[#FFD028] hover:bg-[#f2c31d] text-[#071A4A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
+          >
+            <span>
+              {lang === 'sw' ? 'Agiza Dharura Sasa' : 'Request Emergency Fuel'}
+            </span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
         </section>
       )}
 

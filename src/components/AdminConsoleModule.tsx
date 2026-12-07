@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Compass,
   Download,
   FileSpreadsheet,
@@ -40,11 +41,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { arrayUnion, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { t } from '../i18n/translations';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   addStationStaffMember,
+  createNotification,
   deleteStationStaffMember,
   makeId,
   provisionRoleAccount,
@@ -60,6 +62,7 @@ import type {
   HomepageSlide,
   Language,
   OilcomUser,
+  OrderStatus,
   Product,
   ProvisionedRole,
   RewardsTransaction,
@@ -111,6 +114,7 @@ export function AdminConsoleModule({
 }: AdminConsoleModuleProps) {
   const [tab, setTab] = useState<
     | 'overview'
+    | 'orders'
     | 'media'
     | 'gis'
     | 'users'
@@ -121,6 +125,7 @@ export function AdminConsoleModule({
     | 'settings'
     | 'logs'
   >('overview');
+  const [orderFilter, setOrderFilter] = useState<'all' | 'emergency' | 'active'>('all');
   const [gisRadiusKm, setGisRadiusKm] = useState<3 | 5 | 10>(5);
   const [gisTimeSlice, setGisTimeSlice] = useState<TimeSliceKey>('all');
   const [convertedSpatial, setConvertedSpatial] = useState<{
@@ -369,6 +374,12 @@ export function AdminConsoleModule({
           updatedAt: serverTimestamp(),
         });
       }
+      if (targetRole === 'pump_attendant' && stationIdToBind) {
+        await updateDoc(doc(db, 'stations', stationIdToBind), {
+          attendantUids: arrayUnion(targetUser.uid),
+          updatedAt: serverTimestamp(),
+        });
+      }
       await writeAuditLog({
         action: 'UPDATE_USER_RBAC',
         targetCollection: 'users',
@@ -378,6 +389,44 @@ export function AdminConsoleModule({
       setFeedback(`Updated user ${targetUser.email}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+    }
+  };
+
+  const handleAdminOrderStatus = async (order: GasOrder, status: OrderStatus) => {
+    try {
+      await updateDoc(doc(db, 'gas_orders', order.id), {
+        status,
+        paymentStatus:
+          status === 'delivered' && order.paymentStatus === 'pending'
+            ? 'successful'
+            : order.paymentStatus,
+        updatedAt: serverTimestamp(),
+      });
+      await createNotification({
+        userId: order.customerId,
+        category: 'order',
+        titleSw: `Oda ${order.orderNumber} — ${status.toUpperCase()}`,
+        titleEn: `Order ${order.orderNumber} — ${status.toUpperCase()}`,
+        bodySw: order.isEmergency
+          ? `Oda yako ya dharura (${order.itemsSummary}) imesasishwa na Admin kuwa ${status}.`
+          : `Hali ya oda yako (${order.itemsSummary}) sasa ni ${status}.`,
+        bodyEn: order.isEmergency
+          ? `Your Emergency Fuel order (${order.itemsSummary}) was updated to ${status} by Admin.`
+          : `Your order (${order.itemsSummary}) status is now ${status}.`,
+      });
+      await writeAuditLog({
+        action: 'ADMIN_ORDER_STATUS',
+        targetCollection: 'gas_orders',
+        targetId: order.id,
+        summary: `Order ${order.orderNumber} -> ${status}`,
+      });
+      setFeedback(
+        lang === 'sw'
+          ? `Oda ${order.orderNumber} imesasishwa kuwa ${status}.`
+          : `Order ${order.orderNumber} updated to ${status}.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `gas_orders/${order.id}`);
     }
   };
 
@@ -398,7 +447,8 @@ export function AdminConsoleModule({
         assignedStationId:
           provForm.role === 'station_manager' ||
           provForm.role === 'gas_manager' ||
-          provForm.role === 'agent'
+          provForm.role === 'agent' ||
+          provForm.role === 'pump_attendant'
             ? provForm.assignedStationId
             : '',
         assignedStationName: chosenStation?.name || '',
@@ -792,6 +842,7 @@ export function AdminConsoleModule({
         {(
           [
             ['overview', 'Analytics'],
+            ['orders', lang === 'sw' ? `Oda & Dharura (${orders.length})` : `Orders & Emergency (${orders.length})`],
             ['media', lang === 'sw' ? 'Picha za Mbele' : 'Hero Photos'],
             ['gis', lang === 'sw' ? 'GIS & Upanuzi' : 'GIS Intelligence'],
             ['users', `Users (${users.length})`],
@@ -1489,6 +1540,7 @@ export function AdminConsoleModule({
                   className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-semibold"
                 >
                   <option value="agent">Wakala (Agent)</option>
+                  <option value="pump_attendant">Mhudumu wa Pampu (Pump Attendant)</option>
                   <option value="station_manager">Meneja Kituo cha Mafuta</option>
                   <option value="gas_manager">Meneja Kituo cha Gesi</option>
                   <option value="business">Biashara (B2B)</option>
@@ -1498,7 +1550,8 @@ export function AdminConsoleModule({
 
               {(provForm.role === 'station_manager' ||
                 provForm.role === 'gas_manager' ||
-                provForm.role === 'agent') && (
+                provForm.role === 'agent' ||
+                provForm.role === 'pump_attendant') && (
                 <select
                   value={provForm.assignedStationId}
                   onChange={(e) =>
@@ -1651,6 +1704,7 @@ export function AdminConsoleModule({
                     >
                       <option value="customer">customer</option>
                       <option value="agent">agent</option>
+                      <option value="pump_attendant">pump_attendant</option>
                       <option value="station_manager">station_manager</option>
                       <option value="gas_manager">gas_manager</option>
                       <option value="business">business</option>
@@ -1670,7 +1724,8 @@ export function AdminConsoleModule({
                   </div>
                   {(u.role === 'station_manager' ||
                     u.role === 'gas_manager' ||
-                    u.role === 'agent') && (
+                    u.role === 'agent' ||
+                    u.role === 'pump_attendant') && (
                     <select
                       value={u.assignedStationId || ''}
                       onChange={(e) =>
@@ -1718,6 +1773,7 @@ export function AdminConsoleModule({
                         >
                           <option value="customer">customer</option>
                           <option value="agent">agent</option>
+                          <option value="pump_attendant">pump_attendant</option>
                           <option value="station_manager">station_manager</option>
                           <option value="gas_manager">gas_manager</option>
                           <option value="business">business</option>
@@ -1727,7 +1783,8 @@ export function AdminConsoleModule({
                       <td className="py-3 pr-4">
                         {u.role === 'station_manager' ||
                         u.role === 'gas_manager' ||
-                        u.role === 'agent' ? (
+                        u.role === 'agent' ||
+                        u.role === 'pump_attendant' ? (
                           <select
                             value={u.assignedStationId || ''}
                             onChange={(e) =>
@@ -2505,6 +2562,177 @@ export function AdminConsoleModule({
           <HomepageSlidesManager lang={lang} slides={homepageSlides} />
         </div>
       )}
+
+      {tab === 'orders' && (() => {
+        const emergencyCount = orders.filter(
+          (o) => o.isEmergency && o.status !== 'delivered' && o.status !== 'cancelled'
+        ).length;
+        const filteredOrders = orders.filter((o) => {
+          if (orderFilter === 'emergency') return Boolean(o.isEmergency);
+          if (orderFilter === 'active')
+            return o.status !== 'delivered' && o.status !== 'cancelled';
+          return true;
+        });
+
+        return (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[#D92027]" />
+                  {lang === 'sw'
+                    ? 'Oda Zote na Dharura za Mafuta (Live)'
+                    : 'All Orders & Emergency Fuel Dispatch (Live)'}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {emergencyCount > 0
+                    ? lang === 'sw'
+                      ? `Oda ${emergencyCount} za dharura barabarani zinasubiri kukamilishwa.`
+                      : `${emergencyCount} active Emergency Fuel Delivery request(s) in queue.`
+                    : lang === 'sw'
+                      ? 'Simamia oda za mafuta, O-GAS, na ufuatiliaji wa wahudumu wa pampu.'
+                      : 'Monitor fuel, O-GAS, and roadside emergency orders across all stations.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    ['all', lang === 'sw' ? 'Zote' : 'All'],
+                    ['emergency', lang === 'sw' ? 'Dharura' : 'Emergency'],
+                    ['active', lang === 'sw' ? 'Zinazoendelea' : 'Active'],
+                  ] as const
+                ).map(([fk, flabel]) => (
+                  <button
+                    key={fk}
+                    type="button"
+                    onClick={() => setOrderFilter(fk)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      orderFilter === fk
+                        ? 'bg-[#0B2A6F] text-[#F5B800]'
+                        : 'bg-neutral-100 dark:bg-blue-950/50 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {flabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredOrders.length === 0 ? (
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-10 text-center text-xs text-neutral-500">
+                {lang === 'sw'
+                  ? 'Hakuna oda katika kichujio hiki.'
+                  : 'No orders match this filter.'}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredOrders.map((ord) => {
+                  const stationLabel = ord.stationId
+                    ? stations.find((s) => s.id === ord.stationId)?.name || ord.stationId
+                    : '';
+                  return (
+                  <div
+                    key={ord.id}
+                    className={`rounded-2xl bg-white dark:bg-[#0E172E] border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                      ord.isEmergency
+                        ? 'border-red-300 dark:border-red-900'
+                        : 'border-neutral-200 dark:border-blue-950'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                          {ord.orderNumber}
+                        </span>
+                        {ord.isEmergency && (
+                          <span className="inline-flex items-center gap-1 font-bold text-[#D92027] dark:text-red-400">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            EMERGENCY FUEL
+                          </span>
+                        )}
+                        <span className="font-mono-num uppercase text-[11px] text-neutral-500">
+                          {ord.status} · {ord.paymentStatus}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-sm text-neutral-900 dark:text-white">
+                        {ord.itemsSummary}
+                      </p>
+                      <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                        {ord.customerName} ({ord.customerPhone}) · {ord.deliveryAddress}
+                      </p>
+                      {(ord.vehicleDetails || ord.attendantName || stationLabel) && (
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {stationLabel}
+                          {ord.vehicleDetails ? ` · ${ord.vehicleDetails}` : ''}
+                          {ord.attendantName
+                            ? ` · ${lang === 'sw' ? 'Mhudumu' : 'Attendant'}: ${ord.attendantName}`
+                            : ''}
+                        </p>
+                      )}
+                      {typeof ord.gpsLat === 'number' && typeof ord.gpsLng === 'number' && (
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${ord.gpsLat},${ord.gpsLng}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B2A6F] dark:text-[#F5B800] hover:underline"
+                        >
+                          <MapPin className="w-3 h-3" />
+                          GPS: {ord.gpsLat.toFixed(4)}, {ord.gpsLng.toFixed(4)}
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+                      <span className="font-mono-num font-bold text-sm text-neutral-900 dark:text-white">
+                        {formatTzs(ord.totalTzs)}
+                      </span>
+                      {ord.status !== 'delivered' && ord.status !== 'cancelled' && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {ord.status === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => handleAdminOrderStatus(ord, 'confirmed')}
+                              className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {lang === 'sw' ? 'Thibitisha' : 'Confirm'}
+                            </button>
+                          )}
+                          {(ord.status === 'pending' ||
+                            ord.status === 'confirmed' ||
+                            ord.status === 'processing') && (
+                            <button
+                              type="button"
+                              onClick={() => handleAdminOrderStatus(ord, 'dispatched')}
+                              className="px-3 py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] text-xs font-bold cursor-pointer"
+                            >
+                              {lang === 'sw' ? 'Tuma Dereva' : 'Dispatch'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleAdminOrderStatus(ord, 'delivered')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {lang === 'sw' ? 'Kamilisha' : 'Complete'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAdminOrderStatus(ord, 'cancelled')}
+                            className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-900 text-red-600 text-xs font-semibold cursor-pointer"
+                          >
+                            {lang === 'sw' ? 'Sitisha' : 'Cancel'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {tab === 'settings' && (
         <div className="space-y-5">

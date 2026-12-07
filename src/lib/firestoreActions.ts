@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   deleteDoc,
   doc,
   getDoc,
@@ -99,8 +100,15 @@ export async function placeCustomerOrder(params: {
   agentId: string;
   stationId: string;
   stationManagerUid?: string;
+  stationAttendantUids?: string[];
   orderKind: 'gas' | 'fuel';
   fulfillmentType: 'delivery' | 'pickup';
+  isEmergency?: boolean;
+  emergencyFeeTzs?: number;
+  vehicleDetails?: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  emergencyNotes?: string;
   deliveryAddress: string;
   items: { productId: string; productName: string; quantity: number; unitPriceTzs: number }[];
   paymentMethod: PaymentProvider;
@@ -120,10 +128,15 @@ export async function placeCustomerOrder(params: {
   const orderId = makeId('ord');
   const orderNumber = `OIL-${Date.now().toString().slice(-6)}`;
   const itemsCount = params.items.reduce((acc, it) => acc + it.quantity, 0);
-  const subtotalTzs = params.items.reduce(
+  const itemsSubtotalTzs = params.items.reduce(
     (acc, it) => acc + it.quantity * it.unitPriceTzs,
     0
   );
+  const emergencyFeeTzs =
+    params.isEmergency && Number.isFinite(params.emergencyFeeTzs)
+      ? Math.max(0, Math.round(params.emergencyFeeTzs || 0))
+      : 0;
+  const subtotalTzs = itemsSubtotalTzs + emergencyFeeTzs;
   const appliedDiscountTzs = Math.min(
     subtotalTzs,
     Math.max(0, Math.round(params.discountTzs || 0))
@@ -133,6 +146,10 @@ export async function placeCustomerOrder(params: {
     .map((it) => `${it.quantity}x ${it.productName}`)
     .join(', ')
     .slice(0, 300);
+
+  const validAttendantUids = (params.stationAttendantUids || [])
+    .filter((uid) => /^[a-zA-Z0-9_\-]+$/.test(uid) && uid.length <= 128)
+    .slice(0, 20);
 
   const sandbox = await initiateSandboxPayment(
     {
@@ -153,8 +170,31 @@ export async function placeCustomerOrder(params: {
       agentId: params.agentId || '',
       stationId: params.stationId || '',
       stationManagerUid: params.stationManagerUid || '',
+      ...(validAttendantUids.length > 0
+        ? { stationAttendantUids: validAttendantUids }
+        : {}),
       orderKind: params.orderKind,
       fulfillmentType: params.fulfillmentType,
+      ...(params.isEmergency
+        ? {
+            isEmergency: true,
+            emergencyFeeTzs,
+            vehicleDetails: (params.vehicleDetails || '').trim().slice(0, 140),
+            emergencyNotes: (params.emergencyNotes || '').trim().slice(0, 240),
+            ...(typeof params.gpsLat === 'number' &&
+            Number.isFinite(params.gpsLat) &&
+            params.gpsLat >= -90 &&
+            params.gpsLat <= 90
+              ? { gpsLat: Number(params.gpsLat.toFixed(6)) }
+              : {}),
+            ...(typeof params.gpsLng === 'number' &&
+            Number.isFinite(params.gpsLng) &&
+            params.gpsLng >= -180 &&
+            params.gpsLng <= 180
+              ? { gpsLng: Number(params.gpsLng.toFixed(6)) }
+              : {}),
+          }
+        : {}),
       deliveryAddress: params.deliveryAddress.slice(0, 240),
       itemsSummary,
       itemsCount,
@@ -534,6 +574,21 @@ export async function provisionRoleAccount(params: {
         managerUid: createdAuthUid || '',
         managerName: cleanName,
         managerEmail: cleanEmail,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `stations/${params.assignedStationId}`
+      );
+    }
+  }
+
+  if (params.role === 'pump_attendant' && params.assignedStationId && createdAuthUid) {
+    try {
+      await updateDoc(doc(db, 'stations', params.assignedStationId), {
+        attendantUids: arrayUnion(createdAuthUid),
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
