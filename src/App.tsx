@@ -320,12 +320,18 @@ export default function App() {
     const uid = fbUser.uid;
     const unsubs: (() => void)[] = [];
 
+    let hadUserDoc = false;
+
     unsubs.push(
       onSnapshot(
         doc(db, 'users', uid),
         (snap) => {
           if (snap.exists()) {
+            hadUserDoc = true;
             setUserDoc(snap.data() as OilcomUser);
+          } else if (hadUserDoc && !bootstrappedAdmin) {
+            setUserDoc(null);
+            auth.signOut().catch(() => {});
           }
           setProfileLoaded(true);
         },

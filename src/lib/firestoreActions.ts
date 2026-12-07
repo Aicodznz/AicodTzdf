@@ -6,6 +6,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   createUserWithEmailAndPassword,
@@ -21,11 +22,15 @@ import {
 } from './firebase';
 import { initiateSandboxPayment } from './api';
 import type {
+  AgentProfile,
+  BusinessAccount,
   HomepageSlide,
+  OilcomUser,
   OrderStatus,
   PaymentProvider,
   PaymentStatus,
   ProvisionedRole,
+  RoleProvision,
   Station,
   StationStaffRole,
 } from '../types/oilcom';
@@ -91,6 +96,67 @@ export async function createNotification(params: {
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `notifications/${notifId}`);
   }
+}
+
+export async function sendAdminNotifications(params: {
+  recipientUids: string[];
+  audienceLabel: string;
+  titleSw: string;
+  titleEn?: string;
+  bodySw: string;
+  bodyEn?: string;
+  category: 'order' | 'rewards' | 'business' | 'agent' | 'system';
+}): Promise<{ sentCount: number }> {
+  const cleanTitleSw = params.titleSw.trim().slice(0, 120);
+  const cleanTitleEn = (params.titleEn?.trim() || cleanTitleSw).slice(0, 120);
+  const cleanBodySw = params.bodySw.trim().slice(0, 300);
+  const cleanBodyEn = (params.bodyEn?.trim() || cleanBodySw).slice(0, 300);
+
+  if (!cleanTitleSw || !cleanBodySw) {
+    throw new Error('Weka kichwa na ujumbe wa taarifa.');
+  }
+
+  const validIdRegex = /^[a-zA-Z0-9_-]{1,128}$/;
+  const uniqueUids = Array.from(
+    new Set(params.recipientUids.map((u) => u.trim()).filter((u) => validIdRegex.test(u)))
+  );
+
+  if (uniqueUids.length === 0) {
+    throw new Error('Hakuna mpokeaji aliyepatikana kwa chaguo hili.');
+  }
+
+  const chunkSize = 450;
+  for (let start = 0; start < uniqueUids.length; start += chunkSize) {
+    const chunk = uniqueUids.slice(start, start + chunkSize);
+    const batch = writeBatch(db);
+    chunk.forEach((uid, idx) => {
+      const notifId = `${makeId('ntf')}_${start + idx}`;
+      batch.set(doc(db, 'notifications', notifId), {
+        userId: uid,
+        titleSw: cleanTitleSw,
+        titleEn: cleanTitleEn,
+        bodySw: cleanBodySw,
+        bodyEn: cleanBodyEn,
+        category: params.category,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'notifications');
+    }
+  }
+
+  await writeAuditLog({
+    action: 'ADMIN_BROADCAST_NOTIFICATION',
+    targetCollection: 'notifications',
+    targetId: uniqueUids.length === 1 ? uniqueUids[0] : 'batch',
+    summary: `[${params.audienceLabel}] (${uniqueUids.length}) ${cleanTitleSw}`.slice(0, 300),
+  });
+
+  return { sentCount: uniqueUids.length };
 }
 
 export async function placeCustomerOrder(params: {
@@ -1023,5 +1089,303 @@ export async function clearAllHomepageSlides(slides: HomepageSlide[]): Promise<v
     summary: `Cleared ${slides.length} custom homepage slides back to default banner`,
   });
 }
+
+const BOOTSTRAPPED_ADMIN_EMAIL = 'amytzee@gmail.com';
+
+export function isProtectedAdminAccount(u: Pick<OilcomUser, 'uid' | 'email'>): boolean {
+  const currentUid = auth.currentUser?.uid;
+  if (currentUid && u.uid === currentUid) return true;
+  if (u.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) return true;
+  return false;
+}
+
+async function commitBatchOps(
+  ops: ((batch: ReturnType<typeof writeBatch>) => void)[],
+  errorPath: string
+): Promise<void> {
+  const chunkSize = 400;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const chunk = ops.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    chunk.forEach((apply) => apply(batch));
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, errorPath);
+    }
+  }
+}
+
+export async function adminBulkUpdateUsersStatus(params: {
+  targetUsers: OilcomUser[];
+  status: 'active' | 'suspended';
+  agents: AgentProfile[];
+}): Promise<{ updatedCount: number }> {
+  const eligible = params.targetUsers.filter((u) => !isProtectedAdminAccount(u));
+  if (eligible.length === 0) {
+    throw new Error('Hakuna mhusika anayeruhusiwa kubadilishwa (huwezi kujibloku mwenyewe).');
+  }
+
+  const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+  const agentIdSet = new Set<string>();
+  params.agents.forEach((a) => {
+    agentIdSet.add(a.id);
+    if (a.userId) agentIdSet.add(a.userId);
+  });
+
+  eligible.forEach((u) => {
+    ops.push((batch) =>
+      batch.update(doc(db, 'users', u.uid), {
+        status: params.status,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    if (u.role === 'agent' || agentIdSet.has(u.uid)) {
+      const matchingAgents = params.agents.filter(
+        (a) => a.id === u.uid || a.userId === u.uid
+      );
+      matchingAgents.forEach((ag) => {
+        ops.push((batch) =>
+          batch.update(doc(db, 'agents', ag.id), {
+            approvalStatus: params.status === 'suspended' ? 'suspended' : 'approved',
+            updatedAt: serverTimestamp(),
+          })
+        );
+      });
+    }
+  });
+
+  await commitBatchOps(ops, 'users/bulk_status');
+
+  await writeAuditLog({
+    action: params.status === 'suspended' ? 'ADMIN_BLOCK_USERS' : 'ADMIN_UNBLOCK_USERS',
+    targetCollection: 'users',
+    targetId: eligible.length === 1 ? eligible[0].uid : 'batch',
+    summary: `${params.status === 'suspended' ? 'Blocked' : 'Activated'} ${eligible.length} user(s): ${eligible
+      .slice(0, 5)
+      .map((u) => u.email)
+      .join(', ')}`.slice(0, 300),
+  });
+
+  return { updatedCount: eligible.length };
+}
+
+export async function adminBulkDeleteUsers(params: {
+  targetUsers: OilcomUser[];
+  stations: Station[];
+  agents: AgentProfile[];
+  provisions: RoleProvision[];
+  businesses: BusinessAccount[];
+}): Promise<{ deletedCount: number }> {
+  const eligible = params.targetUsers.filter((u) => !isProtectedAdminAccount(u));
+  if (eligible.length === 0) {
+    throw new Error('Hakuna mhusika anayeruhusiwa kufutwa (huwezi kujifuta mwenyewe).');
+  }
+
+  const deletedUidSet = new Set(eligible.map((u) => u.uid));
+  const deletedEmailSet = new Set(
+    eligible.map((u) => u.email.trim().toLowerCase()).filter(Boolean)
+  );
+
+  const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+
+  eligible.forEach((u) => {
+    ops.push((batch) => batch.delete(doc(db, 'users', u.uid)));
+    ops.push((batch) => batch.delete(doc(db, 'customer_profiles', u.uid)));
+    ops.push((batch) => batch.delete(doc(db, 'rewards_accounts', u.uid)));
+    if (u.role === 'admin') {
+      ops.push((batch) => batch.delete(doc(db, 'admins', u.uid)));
+    }
+  });
+
+  params.agents.forEach((ag) => {
+    if (deletedUidSet.has(ag.id) || deletedUidSet.has(ag.userId)) {
+      ops.push((batch) => batch.delete(doc(db, 'agents', ag.id)));
+    }
+  });
+
+  params.provisions.forEach((p) => {
+    const emailMatch = deletedEmailSet.has(p.email.trim().toLowerCase());
+    const uidMatch = Boolean(p.claimedUid && deletedUidSet.has(p.claimedUid));
+    if (emailMatch || uidMatch) {
+      ops.push((batch) => batch.delete(doc(db, 'role_provisions', p.id)));
+    }
+  });
+
+  params.businesses.forEach((b) => {
+    if (deletedUidSet.has(b.ownerId)) {
+      ops.push((batch) => batch.delete(doc(db, 'businesses', b.id)));
+    }
+  });
+
+  params.stations.forEach((st) => {
+    if (st.isDemoData) return;
+    const managerDeleted = Boolean(st.managerUid && deletedUidSet.has(st.managerUid));
+    const currentAttendants = Array.isArray(st.attendantUids) ? st.attendantUids : [];
+    const filteredAttendants = currentAttendants.filter((uid) => !deletedUidSet.has(uid));
+    const attendantsChanged = filteredAttendants.length !== currentAttendants.length;
+
+    if (managerDeleted || attendantsChanged) {
+      const stationUpdates: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (managerDeleted) {
+        stationUpdates.managerUid = '';
+        stationUpdates.managerName = '';
+        stationUpdates.managerEmail = '';
+      }
+      if (attendantsChanged) {
+        stationUpdates.attendantUids = filteredAttendants;
+      }
+      ops.push((batch) => batch.update(doc(db, 'stations', st.id), stationUpdates));
+    }
+  });
+
+  await commitBatchOps(ops, 'users/bulk_delete');
+
+  await writeAuditLog({
+    action: 'ADMIN_DELETE_USERS',
+    targetCollection: 'users',
+    targetId: eligible.length === 1 ? eligible[0].uid : 'batch',
+    summary: `Deleted ${eligible.length} user(s): ${eligible
+      .slice(0, 5)
+      .map((u) => u.email)
+      .join(', ')}`.slice(0, 300),
+  });
+
+  return { deletedCount: eligible.length };
+}
+
+export async function adminBulkUpdateProvisionsStatus(
+  provisions: RoleProvision[],
+  status: 'pending' | 'revoked'
+): Promise<number> {
+  if (provisions.length === 0) return 0;
+  const ops = provisions.map((p) => (batch: ReturnType<typeof writeBatch>) => {
+    batch.update(doc(db, 'role_provisions', p.id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await commitBatchOps(ops, 'role_provisions/bulk_status');
+  await writeAuditLog({
+    action: status === 'revoked' ? 'ADMIN_REVOKE_PROVISIONS' : 'ADMIN_RESTORE_PROVISIONS',
+    targetCollection: 'role_provisions',
+    targetId: provisions.length === 1 ? provisions[0].id : 'batch',
+    summary: `${status === 'revoked' ? 'Blocked/revoked' : 'Restored'} ${provisions.length} provision(s)`,
+  });
+  return provisions.length;
+}
+
+export async function adminBulkDeleteProvisions(
+  provisions: RoleProvision[]
+): Promise<number> {
+  if (provisions.length === 0) return 0;
+  const ops = provisions.map((p) => (batch: ReturnType<typeof writeBatch>) => {
+    batch.delete(doc(db, 'role_provisions', p.id));
+  });
+  await commitBatchOps(ops, 'role_provisions/bulk_delete');
+  await writeAuditLog({
+    action: 'ADMIN_DELETE_PROVISIONS',
+    targetCollection: 'role_provisions',
+    targetId: provisions.length === 1 ? provisions[0].id : 'batch',
+    summary: `Deleted ${provisions.length} provision(s)`,
+  });
+  return provisions.length;
+}
+
+export async function adminBulkUpdateAgents(
+  targetAgents: AgentProfile[],
+  approvalStatus: 'approved' | 'suspended',
+  existingUsers?: OilcomUser[]
+): Promise<number> {
+  if (targetAgents.length === 0) return 0;
+  const userByUid = new Map<string, OilcomUser>();
+  (existingUsers || []).forEach((u) => userByUid.set(u.uid, u));
+
+  const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+  targetAgents.forEach((ag) => {
+    ops.push((batch) =>
+      batch.update(doc(db, 'agents', ag.id), {
+        approvalStatus,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    const linkedUser = ag.userId ? userByUid.get(ag.userId) : undefined;
+    if (linkedUser && !isProtectedAdminAccount(linkedUser)) {
+      ops.push((batch) =>
+        batch.update(doc(db, 'users', linkedUser.uid), {
+          status: approvalStatus === 'suspended' ? 'suspended' : 'active',
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  await commitBatchOps(ops, 'agents/bulk_status');
+  await writeAuditLog({
+    action: approvalStatus === 'suspended' ? 'ADMIN_BLOCK_AGENTS' : 'ADMIN_APPROVE_AGENTS',
+    targetCollection: 'agents',
+    targetId: targetAgents.length === 1 ? targetAgents[0].id : 'batch',
+    summary: `${approvalStatus === 'suspended' ? 'Blocked' : 'Approved'} ${targetAgents.length} agent(s)`,
+  });
+  return targetAgents.length;
+}
+
+export async function adminBulkDeleteAgents(
+  targetAgents: AgentProfile[]
+): Promise<number> {
+  if (targetAgents.length === 0) return 0;
+  const ops = targetAgents.map((ag) => (batch: ReturnType<typeof writeBatch>) => {
+    batch.delete(doc(db, 'agents', ag.id));
+  });
+  await commitBatchOps(ops, 'agents/bulk_delete');
+  await writeAuditLog({
+    action: 'ADMIN_DELETE_AGENTS',
+    targetCollection: 'agents',
+    targetId: targetAgents.length === 1 ? targetAgents[0].id : 'batch',
+    summary: `Deleted ${targetAgents.length} agent profile(s)`,
+  });
+  return targetAgents.length;
+}
+
+export async function adminBulkUpdateBusinesses(
+  targetBusinesses: BusinessAccount[],
+  approvalStatus: 'approved' | 'suspended'
+): Promise<number> {
+  if (targetBusinesses.length === 0) return 0;
+  const ops = targetBusinesses.map((b) => (batch: ReturnType<typeof writeBatch>) => {
+    batch.update(doc(db, 'businesses', b.id), {
+      approvalStatus,
+      creditLimitTzs: approvalStatus === 'approved' ? Math.max(b.creditLimitTzs || 0, 25000000) : 0,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await commitBatchOps(ops, 'businesses/bulk_status');
+  await writeAuditLog({
+    action: approvalStatus === 'suspended' ? 'ADMIN_BLOCK_BUSINESSES' : 'ADMIN_APPROVE_BUSINESSES',
+    targetCollection: 'businesses',
+    targetId: targetBusinesses.length === 1 ? targetBusinesses[0].id : 'batch',
+    summary: `${approvalStatus === 'suspended' ? 'Blocked' : 'Approved'} ${targetBusinesses.length} business(es)`,
+  });
+  return targetBusinesses.length;
+}
+
+export async function adminBulkDeleteBusinesses(
+  targetBusinesses: BusinessAccount[]
+): Promise<number> {
+  if (targetBusinesses.length === 0) return 0;
+  const ops = targetBusinesses.map((b) => (batch: ReturnType<typeof writeBatch>) => {
+    batch.delete(doc(db, 'businesses', b.id));
+  });
+  await commitBatchOps(ops, 'businesses/bulk_delete');
+  await writeAuditLog({
+    action: 'ADMIN_DELETE_BUSINESSES',
+    targetCollection: 'businesses',
+    targetId: targetBusinesses.length === 1 ? targetBusinesses[0].id : 'batch',
+    summary: `Deleted ${targetBusinesses.length} business account(s)`,
+  });
+  return targetBusinesses.length;
+}
+
 
 

@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
+  CheckCircle2,
   Compass,
   Download,
   FileSpreadsheet,
@@ -9,6 +11,7 @@ import {
   MapPin,
   Pencil,
   Plus,
+  Search,
   ShieldCheck,
   Trash2,
   Upload,
@@ -46,8 +49,17 @@ import { t } from '../i18n/translations';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   addStationStaffMember,
+  adminBulkDeleteAgents,
+  adminBulkDeleteBusinesses,
+  adminBulkDeleteProvisions,
+  adminBulkDeleteUsers,
+  adminBulkUpdateAgents,
+  adminBulkUpdateBusinesses,
+  adminBulkUpdateProvisionsStatus,
+  adminBulkUpdateUsersStatus,
   createNotification,
   deleteStationStaffMember,
+  isProtectedAdminAccount,
   makeId,
   provisionRoleAccount,
   updateStationStaffMember,
@@ -73,6 +85,7 @@ import type {
   SystemSettings,
   UserRole,
 } from '../types/oilcom';
+import { AdminNotificationsCenter } from './AdminNotificationsCenter';
 import { HomepageSlidesManager } from './HomepageSlidesManager';
 import { MapLocationPickerModal } from './MapLocationPickerModal';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
@@ -115,6 +128,7 @@ export function AdminConsoleModule({
   const [tab, setTab] = useState<
     | 'overview'
     | 'orders'
+    | 'notifications'
     | 'media'
     | 'gis'
     | 'users'
@@ -158,6 +172,22 @@ export function AdminConsoleModule({
     licenseNumber: '',
     initialPassword: '',
   });
+
+  // Bulk / Single Block & Delete Management state
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [selectedUserUids, setSelectedUserUids] = useState<string[]>([]);
+  const [selectedProvisionIds, setSelectedProvisionIds] = useState<string[]>([]);
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [selectedBusinessIds, setSelectedBusinessIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    titleSw: string;
+    titleEn: string;
+    items: string[];
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   // Station + Staff management state
   const [editingStationId, setEditingStationId] = useState<string | null>(null);
@@ -489,10 +519,118 @@ export function AdminConsoleModule({
   const handleDeleteProvision = async (id: string) => {
     try {
       await deleteDoc(doc(db, 'role_provisions', id));
+      setSelectedProvisionIds((prev) => prev.filter((x) => x !== id));
       setFeedback('Provision removed.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `role_provisions/${id}`);
     }
+  };
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+      if (userStatusFilter !== 'all' && u.status !== userStatusFilter) return false;
+      if (!q) return true;
+      const stName = u.assignedStationId
+        ? stations.find((s) => s.id === u.assignedStationId)?.name || ''
+        : '';
+      return (
+        u.fullName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.phone || '').toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        stName.toLowerCase().includes(q)
+      );
+    });
+  }, [users, userSearch, userRoleFilter, userStatusFilter, stations]);
+
+  const selectableFilteredUsers = useMemo(
+    () => filteredUsers.filter((u) => !isProtectedAdminAccount(u)),
+    [filteredUsers]
+  );
+
+  const toggleIdInList = (
+    list: string[],
+    setList: React.Dispatch<React.SetStateAction<string[]>>,
+    id: string
+  ) => {
+    setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  };
+
+  const handleBulkUsersStatus = async (
+    targetList: OilcomUser[],
+    status: 'active' | 'suspended'
+  ) => {
+    if (targetList.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const { updatedCount } = await adminBulkUpdateUsersStatus({
+        targetUsers: targetList,
+        status,
+        agents,
+      });
+      setSelectedUserUids([]);
+      setFeedback(
+        lang === 'sw'
+          ? status === 'suspended'
+            ? `Wahusika ${updatedCount} wameblokwa (suspended) kikamilifu.`
+            : `Wahusika ${updatedCount} wamefunguliwa (active) kikamilifu.`
+          : status === 'suspended'
+            ? `${updatedCount} user(s) blocked.`
+            : `${updatedCount} user(s) activated.`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Action failed.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const requestDeleteUsers = (targetList: OilcomUser[]) => {
+    const eligible = targetList.filter((u) => !isProtectedAdminAccount(u));
+    if (eligible.length === 0) {
+      setFeedback(
+        lang === 'sw'
+          ? 'Huwezi kufuta akaunti kuu ya Admin unayotumia.'
+          : 'You cannot delete the active primary Admin account.'
+      );
+      return;
+    }
+    setDeleteConfirm({
+      titleSw:
+        eligible.length === 1
+          ? `Futa Mhusika: ${eligible[0].fullName}?`
+          : `Futa Wahusika ${eligible.length} Waliochaguliwa?`,
+      titleEn:
+        eligible.length === 1
+          ? `Delete User: ${eligible[0].fullName}?`
+          : `Delete ${eligible.length} Selected Users?`,
+      items: eligible.map((u) => `${u.fullName} (${u.email} · ${u.role})`),
+      onConfirm: async () => {
+        setBulkBusy(true);
+        try {
+          const { deletedCount } = await adminBulkDeleteUsers({
+            targetUsers: eligible,
+            stations,
+            agents,
+            provisions,
+            businesses,
+          });
+          setSelectedUserUids([]);
+          setDeleteConfirm(null);
+          setFeedback(
+            lang === 'sw'
+              ? `Wahusika ${deletedCount} wamefutwa kwenye panel kikamilifu.`
+              : `${deletedCount} user(s) deleted permanently.`
+          );
+        } catch (err) {
+          setFeedback(err instanceof Error ? err.message : 'Delete failed.');
+        } finally {
+          setBulkBusy(false);
+        }
+      },
+    });
   };
 
   const handleBusinessApprove = async (
@@ -842,6 +980,7 @@ export function AdminConsoleModule({
         {(
           [
             ['overview', 'Analytics'],
+            ['notifications', lang === 'sw' ? 'Tuma Taarifa' : 'Notifications'],
             ['orders', lang === 'sw' ? `Oda & Dharura (${orders.length})` : `Orders & Emergency (${orders.length})`],
             ['media', lang === 'sw' ? 'Picha za Mbele' : 'Hero Photos'],
             ['gis', lang === 'sw' ? 'GIS & Upanuzi' : 'GIS Intelligence'],
@@ -1621,12 +1760,125 @@ export function AdminConsoleModule({
             </form>
 
             {/* Provisioned Accounts List */}
-            <div className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5">
-              <h4 className="font-display font-bold text-sm mb-3 text-neutral-900 dark:text-white">
-                {lang === 'sw'
-                  ? `Akaunti Zilizoidhinishwa na Admin (${provisions.length})`
-                  : `Admin Role Provisions (${provisions.length})`}
-              </h4>
+            <div className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-display font-bold text-sm text-neutral-900 dark:text-white">
+                  {lang === 'sw'
+                    ? `Akaunti Zilizoidhinishwa na Admin (${provisions.length})`
+                    : `Admin Role Provisions (${provisions.length})`}
+                </h4>
+                {provisions.length > 0 && (
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 dark:text-neutral-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={
+                        provisions.length > 0 &&
+                        provisions.every((p) => selectedProvisionIds.includes(p.id))
+                      }
+                      onChange={(e) =>
+                        setSelectedProvisionIds(
+                          e.target.checked ? provisions.map((p) => p.id) : []
+                        )
+                      }
+                      className="rounded border-neutral-300"
+                    />
+                    {lang === 'sw' ? 'Chagua Wote' : 'Select All'}
+                  </label>
+                )}
+              </div>
+
+              {selectedProvisionIds.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-[#091022] border border-neutral-200 dark:border-blue-950 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#0B2A6F] dark:text-[#F5B800]">
+                    {lang === 'sw'
+                      ? `Umechagua ${selectedProvisionIds.length}`
+                      : `${selectedProvisionIds.length} selected`}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={async () => {
+                        setBulkBusy(true);
+                        try {
+                          const target = provisions.filter((p) =>
+                            selectedProvisionIds.includes(p.id)
+                          );
+                          await adminBulkUpdateProvisionsStatus(target, 'revoked');
+                          setSelectedProvisionIds([]);
+                          setFeedback(
+                            lang === 'sw'
+                              ? `Idhini ${target.length} zimeblokwa.`
+                              : `${target.length} provision(s) blocked.`
+                          );
+                        } finally {
+                          setBulkBusy(false);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 font-semibold cursor-pointer"
+                    >
+                      {lang === 'sw' ? 'Bloku' : 'Revoke'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={async () => {
+                        setBulkBusy(true);
+                        try {
+                          const target = provisions.filter((p) =>
+                            selectedProvisionIds.includes(p.id)
+                          );
+                          await adminBulkUpdateProvisionsStatus(target, 'pending');
+                          setSelectedProvisionIds([]);
+                          setFeedback(
+                            lang === 'sw'
+                              ? `Idhini ${target.length} zimerudishwa.`
+                              : `${target.length} provision(s) restored.`
+                          );
+                        } finally {
+                          setBulkBusy(false);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold cursor-pointer"
+                    >
+                      {lang === 'sw' ? 'Fungua' : 'Restore'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => {
+                        const target = provisions.filter((p) =>
+                          selectedProvisionIds.includes(p.id)
+                        );
+                        setDeleteConfirm({
+                          titleSw: `Futa Idhini ${target.length} Zilizochaguliwa?`,
+                          titleEn: `Delete ${target.length} Selected Provisions?`,
+                          items: target.map((p) => `${p.fullName} (${p.email} · ${p.role})`),
+                          onConfirm: async () => {
+                            setBulkBusy(true);
+                            try {
+                              await adminBulkDeleteProvisions(target);
+                              setSelectedProvisionIds([]);
+                              setDeleteConfirm(null);
+                              setFeedback(
+                                lang === 'sw'
+                                  ? `Idhini ${target.length} zimefutwa.`
+                                  : `${target.length} provision(s) deleted.`
+                              );
+                            } finally {
+                              setBulkBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-semibold cursor-pointer"
+                    >
+                      {lang === 'sw' ? 'Futa' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {provisions.length === 0 ? (
                 <p className="py-8 text-center text-xs text-neutral-500">
                   {lang === 'sw'
@@ -1640,33 +1892,65 @@ export function AdminConsoleModule({
                       key={p.id}
                       className="py-2.5 flex items-center justify-between gap-2 text-xs"
                     >
-                      <div className="min-w-0">
-                        <p className="font-semibold text-neutral-900 dark:text-white truncate">
-                          {p.fullName} ·{' '}
-                          <span className="font-mono-num text-[#0B2A6F] dark:text-[#F5B800]">
-                            {p.role}
-                          </span>
-                        </p>
-                        <p className="text-neutral-500 truncate">
-                          {p.email}
-                          {p.assignedStationName ? ` · ${p.assignedStationName}` : ''}
-                        </p>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={selectedProvisionIds.includes(p.id)}
+                          onChange={() =>
+                            toggleIdInList(selectedProvisionIds, setSelectedProvisionIds, p.id)
+                          }
+                          aria-label={`Select ${p.email}`}
+                          className="rounded border-neutral-300 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-neutral-900 dark:text-white truncate">
+                            {p.fullName} ·{' '}
+                            <span className="font-mono-num text-[#0B2A6F] dark:text-[#F5B800]">
+                              {p.role}
+                            </span>
+                          </p>
+                          <p className="text-neutral-500 truncate">
+                            {p.email}
+                            {p.assignedStationName ? ` · ${p.assignedStationName}` : ''}
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <span
                           className={`font-mono-num text-[11px] font-bold uppercase ${
                             p.status === 'claimed'
                               ? 'text-blue-700 dark:text-blue-400'
-                              : 'text-amber-600 dark:text-[#F5B800]'
+                              : p.status === 'revoked'
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-amber-600 dark:text-[#F5B800]'
                           }`}
                         >
                           {p.status}
                         </span>
                         <button
                           type="button"
+                          onClick={() =>
+                            adminBulkUpdateProvisionsStatus(
+                              [p],
+                              p.status === 'revoked' ? 'pending' : 'revoked'
+                            )
+                          }
+                          aria-label={p.status === 'revoked' ? 'Restore provision' : 'Revoke provision'}
+                          className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-blue-900 font-semibold cursor-pointer"
+                        >
+                          {p.status === 'revoked'
+                            ? lang === 'sw'
+                              ? 'Fungua'
+                              : 'Restore'
+                            : lang === 'sw'
+                              ? 'Bloku'
+                              : 'Revoke'}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleDeleteProvision(p.id)}
                           aria-label="Delete provision"
-                          className="p-1 rounded-lg border border-red-200 dark:border-red-900 text-red-600 cursor-pointer"
+                          className="p-1.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1678,171 +1962,601 @@ export function AdminConsoleModule({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6">
-            {/* Mobile Compact User Cards */}
-            <div className="md:hidden divide-y divide-neutral-100 dark:divide-blue-950">
-              {users.map((u) => (
-                <div key={u.uid} className="py-3 space-y-2.5 text-xs">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-neutral-900 dark:text-white truncate">
-                        {u.fullName}
-                      </p>
-                      <p className="text-neutral-500 truncate">{u.email}</p>
-                    </div>
-                    <span className="font-mono-num text-[11px] uppercase font-bold text-[#0B2A6F] dark:text-[#F5B800] shrink-0">
-                      {u.status}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={u.role}
-                      onChange={(e) =>
-                        handleUserUpdate(u, { role: e.target.value as UserRole })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022]"
-                    >
-                      <option value="customer">customer</option>
-                      <option value="agent">agent</option>
-                      <option value="pump_attendant">pump_attendant</option>
-                      <option value="station_manager">station_manager</option>
-                      <option value="gas_manager">gas_manager</option>
-                      <option value="business">business</option>
-                      <option value="admin">admin</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleUserUpdate(u, {
-                          status: u.status === 'active' ? 'suspended' : 'active',
-                        })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-900 font-semibold text-center cursor-pointer"
-                    >
-                      {u.status === 'active' ? 'Suspend' : 'Activate'}
-                    </button>
-                  </div>
-                  {(u.role === 'station_manager' ||
-                    u.role === 'gas_manager' ||
-                    u.role === 'agent' ||
-                    u.role === 'pump_attendant') && (
-                    <select
-                      value={u.assignedStationId || ''}
-                      onChange={(e) =>
-                        handleUserUpdate(u, { assignedStationId: e.target.value })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022]"
-                    >
-                      <option value="">-- Assign Station --</option>
-                      {stations.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.code})
-                        </option>
-                      ))}
-                    </select>
-                  )}
+          <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-4">
+            {/* Search, Filter & Multi-Select Bar */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h4 className="font-display font-bold text-sm sm:text-base text-neutral-900 dark:text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#F5B800]" />
+                  {lang === 'sw'
+                    ? `Wahusika Wote Kwenye Mfumo (${filteredUsers.length})`
+                    : `All Registered Users & Roles (${filteredUsers.length})`}
+                </h4>
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw'
+                    ? 'Chagua mhusika mmoja au tiki wengi ili kuwabloku au kuwafuta kwa pamoja.'
+                    : 'Block, unblock, or delete any user individually or via multi-select.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder={
+                      lang === 'sw' ? 'Tafuta jina, email, simu...' : 'Search name, email...'
+                    }
+                    className="w-full min-h-[40px] pl-8 pr-3 py-1.5 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs"
+                  />
                 </div>
-              ))}
+                <select
+                  value={userRoleFilter}
+                  onChange={(e) =>
+                    setUserRoleFilter(e.target.value as 'all' | UserRole)
+                  }
+                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-semibold"
+                >
+                  <option value="all">
+                    {lang === 'sw' ? 'Wahusika Wote (Roles)' : 'All Roles'}
+                  </option>
+                  <option value="customer">Mteja (Customer)</option>
+                  <option value="agent">Wakala wa O-GAS (Agent)</option>
+                  <option value="pump_attendant">Mtu wa Pamp Station</option>
+                  <option value="station_manager">Meneja wa Kituo</option>
+                  <option value="gas_manager">Meneja wa Gesi</option>
+                  <option value="business">Biashara (B2B)</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <select
+                  value={userStatusFilter}
+                  onChange={(e) =>
+                    setUserStatusFilter(
+                      e.target.value as 'all' | 'active' | 'suspended'
+                    )
+                  }
+                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs font-semibold"
+                >
+                  <option value="all">
+                    {lang === 'sw' ? 'Hali Zote' : 'All Statuses'}
+                  </option>
+                  <option value="active">Active</option>
+                  <option value="suspended">
+                    {lang === 'sw' ? 'Walioblokwa (Suspended)' : 'Suspended (Blocked)'}
+                  </option>
+                </select>
+              </div>
             </div>
 
-            {/* Desktop Users Table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-neutral-200 dark:border-blue-950 text-neutral-500">
-                    <th className="py-2 pr-4">User</th>
-                    <th className="py-2 pr-4">Email</th>
-                    <th className="py-2 pr-4">Role</th>
-                    <th className="py-2 pr-4">Assigned Station</th>
-                    <th className="py-2 pr-4">Status</th>
-                    <th className="py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-100 dark:divide-blue-950">
-                  {users.map((u) => (
-                    <tr key={u.uid}>
-                      <td className="py-3 pr-4 font-semibold">{u.fullName}</td>
-                      <td className="py-3 pr-4">{u.email}</td>
-                      <td className="py-3 pr-4">
-                        <select
-                          value={u.role}
-                          onChange={(e) =>
-                            handleUserUpdate(u, { role: e.target.value as UserRole })
-                          }
-                          className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022]"
-                        >
-                          <option value="customer">customer</option>
-                          <option value="agent">agent</option>
-                          <option value="pump_attendant">pump_attendant</option>
-                          <option value="station_manager">station_manager</option>
-                          <option value="gas_manager">gas_manager</option>
-                          <option value="business">business</option>
-                          <option value="admin">admin</option>
-                        </select>
-                      </td>
-                      <td className="py-3 pr-4">
-                        {u.role === 'station_manager' ||
-                        u.role === 'gas_manager' ||
-                        u.role === 'agent' ||
-                        u.role === 'pump_attendant' ? (
+            {/* Bulk Action Bar */}
+            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#091022] border border-neutral-200 dark:border-blue-950 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer min-h-[36px]">
+                <input
+                  type="checkbox"
+                  disabled={selectableFilteredUsers.length === 0}
+                  checked={
+                    selectableFilteredUsers.length > 0 &&
+                    selectableFilteredUsers.every((u) =>
+                      selectedUserUids.includes(u.uid)
+                    )
+                  }
+                  onChange={(e) =>
+                    setSelectedUserUids(
+                      e.target.checked
+                        ? selectableFilteredUsers.map((u) => u.uid)
+                        : []
+                    )
+                  }
+                  className="rounded border-neutral-300"
+                />
+                <span>
+                  {lang === 'sw'
+                    ? `Chagua Wote (${selectableFilteredUsers.length})`
+                    : `Select All (${selectableFilteredUsers.length})`}
+                </span>
+                {selectedUserUids.length > 0 && (
+                  <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                    · {selectedUserUids.length}{' '}
+                    {lang === 'sw' ? 'wamechaguliwa' : 'selected'}
+                  </span>
+                )}
+              </label>
+
+              {selectedUserUids.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => {
+                      const chosen = users.filter((u) =>
+                        selectedUserUids.includes(u.uid)
+                      );
+                      handleBulkUsersStatus(chosen, 'suspended');
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    {lang === 'sw'
+                      ? `Bloku (${selectedUserUids.length})`
+                      : `Block (${selectedUserUids.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => {
+                      const chosen = users.filter((u) =>
+                        selectedUserUids.includes(u.uid)
+                      );
+                      handleBulkUsersStatus(chosen, 'active');
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {lang === 'sw'
+                      ? `Fungua (${selectedUserUids.length})`
+                      : `Activate (${selectedUserUids.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => {
+                      const chosen = users.filter((u) =>
+                        selectedUserUids.includes(u.uid)
+                      );
+                      requestDeleteUsers(chosen);
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#D92027] hover:bg-[#b8191f] text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {lang === 'sw'
+                      ? `Futa (${selectedUserUids.length})`
+                      : `Delete (${selectedUserUids.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserUids([])}
+                    className="min-h-[40px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-blue-900 text-neutral-600 dark:text-neutral-300 font-semibold cursor-pointer"
+                  >
+                    {lang === 'sw' ? 'Ondoa Chaguo' : 'Clear'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {filteredUsers.length === 0 ? (
+              <p className="py-8 text-center text-xs text-neutral-500">
+                {lang === 'sw'
+                  ? 'Hakuna mhusika anayelingana na kichujio hiki.'
+                  : 'No users match this filter.'}
+              </p>
+            ) : (
+              <>
+                {/* Mobile Compact User Cards */}
+                <div className="md:hidden divide-y divide-neutral-100 dark:divide-blue-950">
+                  {filteredUsers.map((u) => {
+                    const protectedAdmin = isProtectedAdminAccount(u);
+                    const checked = selectedUserUids.includes(u.uid);
+                    return (
+                      <div key={u.uid} className="py-3 space-y-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              disabled={protectedAdmin}
+                              checked={checked}
+                              onChange={() =>
+                                toggleIdInList(
+                                  selectedUserUids,
+                                  setSelectedUserUids,
+                                  u.uid
+                                )
+                              }
+                              aria-label={`Select ${u.fullName}`}
+                              className="mt-1 rounded border-neutral-300 shrink-0 disabled:opacity-40"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm text-neutral-900 dark:text-white truncate">
+                                {u.fullName}
+                                {protectedAdmin && (
+                                  <span className="ml-1.5 text-[10px] font-mono-num text-[#0B2A6F] dark:text-[#F5B800]">
+                                    (Primary Admin)
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-neutral-500 truncate">{u.email}</p>
+                            </div>
+                          </div>
+                          <span
+                            className={`font-mono-num text-[11px] uppercase font-bold shrink-0 ${
+                              u.status === 'suspended'
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {u.status === 'suspended' ? 'BLOCKED' : 'ACTIVE'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2">
+                          <select
+                            disabled={protectedAdmin}
+                            value={u.role}
+                            onChange={(e) =>
+                              handleUserUpdate(u, { role: e.target.value as UserRole })
+                            }
+                            className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] disabled:opacity-50"
+                          >
+                            <option value="customer">customer</option>
+                            <option value="agent">agent</option>
+                            <option value="pump_attendant">pump_attendant</option>
+                            <option value="station_manager">station_manager</option>
+                            <option value="gas_manager">gas_manager</option>
+                            <option value="business">business</option>
+                            <option value="admin">admin</option>
+                          </select>
+                        </div>
+                        {(u.role === 'station_manager' ||
+                          u.role === 'gas_manager' ||
+                          u.role === 'agent' ||
+                          u.role === 'pump_attendant') && (
                           <select
                             value={u.assignedStationId || ''}
                             onChange={(e) =>
                               handleUserUpdate(u, { assignedStationId: e.target.value })
                             }
-                            className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] max-w-[180px]"
+                            className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022]"
                           >
-                            <option value="">-- Select Station --</option>
+                            <option value="">-- Assign Station --</option>
                             {stations.map((s) => (
                               <option key={s.id} value={s.id}>
-                                {s.name}
+                                {s.name} ({s.code})
                               </option>
                             ))}
                           </select>
-                        ) : (
-                          <span className="text-neutral-400">—</span>
                         )}
-                      </td>
-                      <td className="py-3 pr-4">{u.status}</td>
-                      <td className="py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUserUpdate(u, {
-                              status: u.status === 'active' ? 'suspended' : 'active',
-                            })
-                          }
-                          className="px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-blue-900 font-semibold cursor-pointer"
-                        >
-                          {u.status === 'active' ? 'Suspend' : 'Activate'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={protectedAdmin || bulkBusy}
+                            onClick={() =>
+                              handleBulkUsersStatus(
+                                [u],
+                                u.status === 'active' ? 'suspended' : 'active'
+                              )
+                            }
+                            className={`min-h-[40px] px-2.5 py-1.5 rounded-lg font-semibold text-center flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                              u.status === 'active'
+                                ? 'border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                                : 'bg-emerald-700 text-white'
+                            }`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            {u.status === 'active'
+                              ? lang === 'sw'
+                                ? 'Bloku'
+                                : 'Block'
+                              : lang === 'sw'
+                                ? 'Fungua'
+                                : 'Unblock'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={protectedAdmin || bulkBusy}
+                            onClick={() => requestDeleteUsers([u])}
+                            className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 font-semibold text-center flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {lang === 'sw' ? 'Futa' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Users Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-neutral-200 dark:border-blue-950 text-neutral-500">
+                        <th className="py-2 pr-3 w-8">
+                          <input
+                            type="checkbox"
+                            disabled={selectableFilteredUsers.length === 0}
+                            checked={
+                              selectableFilteredUsers.length > 0 &&
+                              selectableFilteredUsers.every((u) =>
+                                selectedUserUids.includes(u.uid)
+                              )
+                            }
+                            onChange={(e) =>
+                              setSelectedUserUids(
+                                e.target.checked
+                                  ? selectableFilteredUsers.map((u) => u.uid)
+                                  : []
+                              )
+                            }
+                            aria-label="Select all users"
+                            className="rounded border-neutral-300"
+                          />
+                        </th>
+                        <th className="py-2 pr-4">User</th>
+                        <th className="py-2 pr-4">Email</th>
+                        <th className="py-2 pr-4">Role</th>
+                        <th className="py-2 pr-4">Assigned Station</th>
+                        <th className="py-2 pr-4">Status</th>
+                        <th className="py-2 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-100 dark:divide-blue-950">
+                      {filteredUsers.map((u) => {
+                        const protectedAdmin = isProtectedAdminAccount(u);
+                        const checked = selectedUserUids.includes(u.uid);
+                        return (
+                          <tr
+                            key={u.uid}
+                            className={
+                              checked
+                                ? 'bg-blue-50/50 dark:bg-blue-950/30'
+                                : undefined
+                            }
+                          >
+                            <td className="py-3 pr-3">
+                              <input
+                                type="checkbox"
+                                disabled={protectedAdmin}
+                                checked={checked}
+                                onChange={() =>
+                                  toggleIdInList(
+                                    selectedUserUids,
+                                    setSelectedUserUids,
+                                    u.uid
+                                  )
+                                }
+                                aria-label={`Select ${u.fullName}`}
+                                className="rounded border-neutral-300 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="py-3 pr-4 font-semibold">
+                              {u.fullName}
+                              {protectedAdmin && (
+                                <span className="ml-1.5 text-[10px] font-mono-num text-[#0B2A6F] dark:text-[#F5B800]">
+                                  (Admin)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4">{u.email}</td>
+                            <td className="py-3 pr-4">
+                              <select
+                                disabled={protectedAdmin}
+                                value={u.role}
+                                onChange={(e) =>
+                                  handleUserUpdate(u, {
+                                    role: e.target.value as UserRole,
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] disabled:opacity-50"
+                              >
+                                <option value="customer">customer</option>
+                                <option value="agent">agent</option>
+                                <option value="pump_attendant">pump_attendant</option>
+                                <option value="station_manager">station_manager</option>
+                                <option value="gas_manager">gas_manager</option>
+                                <option value="business">business</option>
+                                <option value="admin">admin</option>
+                              </select>
+                            </td>
+                            <td className="py-3 pr-4">
+                              {u.role === 'station_manager' ||
+                              u.role === 'gas_manager' ||
+                              u.role === 'agent' ||
+                              u.role === 'pump_attendant' ? (
+                                <select
+                                  value={u.assignedStationId || ''}
+                                  onChange={(e) =>
+                                    handleUserUpdate(u, {
+                                      assignedStationId: e.target.value,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] max-w-[180px]"
+                                >
+                                  <option value="">-- Select Station --</option>
+                                  {stations.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-neutral-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <span
+                                className={`font-mono-num font-bold uppercase ${
+                                  u.status === 'suspended'
+                                    ? 'text-red-600 dark:text-red-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {u.status === 'suspended' ? 'BLOCKED' : 'ACTIVE'}
+                              </span>
+                            </td>
+                            <td className="py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={protectedAdmin || bulkBusy}
+                                  onClick={() =>
+                                    handleBulkUsersStatus(
+                                      [u],
+                                      u.status === 'active' ? 'suspended' : 'active'
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer disabled:opacity-40 ${
+                                    u.status === 'active'
+                                      ? 'border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                                      : 'bg-emerald-700 text-white'
+                                  }`}
+                                >
+                                  {u.status === 'active'
+                                    ? lang === 'sw'
+                                      ? 'Bloku'
+                                      : 'Block'
+                                    : lang === 'sw'
+                                      ? 'Fungua'
+                                      : 'Unblock'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={protectedAdmin || bulkBusy}
+                                  onClick={() => requestDeleteUsers([u])}
+                                  aria-label={`Delete ${u.fullName}`}
+                                  className="px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  {lang === 'sw' ? 'Futa' : 'Delete'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
 
       {tab === 'businesses' && (
         <div className="space-y-3">
+          {businesses.length > 0 && (
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    businesses.length > 0 &&
+                    businesses.every((b) => selectedBusinessIds.includes(b.id))
+                  }
+                  onChange={(e) =>
+                    setSelectedBusinessIds(
+                      e.target.checked ? businesses.map((b) => b.id) : []
+                    )
+                  }
+                  className="rounded border-neutral-300"
+                />
+                <span>
+                  {lang === 'sw'
+                    ? `Chagua Biashara Zote (${businesses.length})`
+                    : `Select All (${businesses.length})`}
+                </span>
+              </label>
+              {selectedBusinessIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        const target = businesses.filter((b) =>
+                          selectedBusinessIds.includes(b.id)
+                        );
+                        await adminBulkUpdateBusinesses(target, 'approved');
+                        setSelectedBusinessIds([]);
+                        setFeedback(`Approved ${target.length} business(es).`);
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-semibold cursor-pointer"
+                  >
+                    Approve ({selectedBusinessIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        const target = businesses.filter((b) =>
+                          selectedBusinessIds.includes(b.id)
+                        );
+                        await adminBulkUpdateBusinesses(target, 'suspended');
+                        setSelectedBusinessIds([]);
+                        setFeedback(`Blocked ${target.length} business(es).`);
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold cursor-pointer"
+                  >
+                    {lang === 'sw' ? 'Bloku' : 'Block'} ({selectedBusinessIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => {
+                      const target = businesses.filter((b) =>
+                        selectedBusinessIds.includes(b.id)
+                      );
+                      setDeleteConfirm({
+                        titleSw: `Futa Akaunti ${target.length} za Biashara?`,
+                        titleEn: `Delete ${target.length} Business Accounts?`,
+                        items: target.map((b) => `${b.companyName} (TIN ${b.tinNumber})`),
+                        onConfirm: async () => {
+                          setBulkBusy(true);
+                          try {
+                            await adminBulkDeleteBusinesses(target);
+                            setSelectedBusinessIds([]);
+                            setDeleteConfirm(null);
+                            setFeedback(`Deleted ${target.length} business(es).`);
+                          } finally {
+                            setBulkBusy(false);
+                          }
+                        },
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold cursor-pointer"
+                  >
+                    {lang === 'sw' ? 'Futa' : 'Delete'} ({selectedBusinessIds.length})
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {businesses.map((b) => (
             <div
               key={b.id}
               className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
             >
-              <div className="min-w-0">
-                <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
-                  TIN {b.tinNumber} · {b.approvalStatus.toUpperCase()}
-                </p>
-                <p className="font-semibold text-sm truncate">{b.companyName}</p>
-                <p className="text-xs text-neutral-500">
-                  Limit: {formatTzs(b.creditLimitTzs)} · Net {b.paymentTermsDays} days
-                </p>
+              <div className="flex items-start gap-3 min-w-0">
+                <input
+                  type="checkbox"
+                  checked={selectedBusinessIds.includes(b.id)}
+                  onChange={() =>
+                    toggleIdInList(selectedBusinessIds, setSelectedBusinessIds, b.id)
+                  }
+                  aria-label={`Select ${b.companyName}`}
+                  className="mt-1 rounded border-neutral-300 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                    TIN {b.tinNumber} · {b.approvalStatus.toUpperCase()}
+                  </p>
+                  <p className="font-semibold text-sm truncate">{b.companyName}</p>
+                  <p className="text-xs text-neutral-500">
+                    Limit: {formatTzs(b.creditLimitTzs)} · Net {b.paymentTermsDays} days
+                  </p>
+                </div>
               </div>
-              <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto shrink-0">
+              <div className="grid grid-cols-3 sm:flex gap-2 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -1850,14 +2564,37 @@ export function AdminConsoleModule({
                   }
                   className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold text-center cursor-pointer"
                 >
-                  Approve (25M)
+                  Approve
                 </button>
                 <button
                   type="button"
                   onClick={() => handleBusinessApprove(b, 'suspended', 0, 15)}
-                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold text-center cursor-pointer"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold text-center cursor-pointer"
                 >
-                  Suspend
+                  {lang === 'sw' ? 'Bloku' : 'Block'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteConfirm({
+                      titleSw: `Futa Biashara: ${b.companyName}?`,
+                      titleEn: `Delete Business: ${b.companyName}?`,
+                      items: [`${b.companyName} (TIN ${b.tinNumber})`],
+                      onConfirm: async () => {
+                        setBulkBusy(true);
+                        try {
+                          await adminBulkDeleteBusinesses([b]);
+                          setDeleteConfirm(null);
+                          setFeedback(`Deleted ${b.companyName}.`);
+                        } finally {
+                          setBulkBusy(false);
+                        }
+                      },
+                    })
+                  }
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 text-xs font-semibold text-center cursor-pointer"
+                >
+                  {lang === 'sw' ? 'Futa' : 'Delete'}
                 </button>
               </div>
             </div>
@@ -1867,34 +2604,165 @@ export function AdminConsoleModule({
 
       {tab === 'agents' && (
         <div className="space-y-3">
+          {agents.length > 0 && (
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    agents.length > 0 &&
+                    agents.every((ag) => selectedAgentIds.includes(ag.id))
+                  }
+                  onChange={(e) =>
+                    setSelectedAgentIds(
+                      e.target.checked ? agents.map((ag) => ag.id) : []
+                    )
+                  }
+                  className="rounded border-neutral-300"
+                />
+                <span>
+                  {lang === 'sw'
+                    ? `Chagua Mawakala Wote (${agents.length})`
+                    : `Select All (${agents.length})`}
+                </span>
+              </label>
+              {selectedAgentIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        const target = agents.filter((ag) =>
+                          selectedAgentIds.includes(ag.id)
+                        );
+                        await adminBulkUpdateAgents(target, 'approved', users);
+                        setSelectedAgentIds([]);
+                        setFeedback(`Approved ${target.length} agent(s).`);
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-semibold cursor-pointer"
+                  >
+                    Approve ({selectedAgentIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        const target = agents.filter((ag) =>
+                          selectedAgentIds.includes(ag.id)
+                        );
+                        await adminBulkUpdateAgents(target, 'suspended', users);
+                        setSelectedAgentIds([]);
+                        setFeedback(`Blocked ${target.length} agent(s).`);
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold cursor-pointer"
+                  >
+                    {lang === 'sw' ? 'Bloku' : 'Block'} ({selectedAgentIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => {
+                      const target = agents.filter((ag) =>
+                        selectedAgentIds.includes(ag.id)
+                      );
+                      setDeleteConfirm({
+                        titleSw: `Futa Mawakala ${target.length} Waliochaguliwa?`,
+                        titleEn: `Delete ${target.length} Selected Agents?`,
+                        items: target.map((ag) => `${ag.businessName} (${ag.licenseNumber})`),
+                        onConfirm: async () => {
+                          setBulkBusy(true);
+                          try {
+                            await adminBulkDeleteAgents(target);
+                            setSelectedAgentIds([]);
+                            setDeleteConfirm(null);
+                            setFeedback(`Deleted ${target.length} agent(s).`);
+                          } finally {
+                            setBulkBusy(false);
+                          }
+                        },
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold cursor-pointer"
+                  >
+                    {lang === 'sw' ? 'Futa' : 'Delete'} ({selectedAgentIds.length})
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {agents.map((ag) => (
             <div
               key={ag.id}
               className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
             >
-              <div className="min-w-0">
-                <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
-                  {ag.licenseNumber} · {ag.approvalStatus.toUpperCase()}
-                </p>
-                <p className="font-semibold text-sm truncate">{ag.businessName}</p>
-                <p className="text-xs text-neutral-500 truncate">
-                  {ag.region} · {ag.phone} · Commission {ag.commissionRatePct}%
-                </p>
+              <div className="flex items-start gap-3 min-w-0">
+                <input
+                  type="checkbox"
+                  checked={selectedAgentIds.includes(ag.id)}
+                  onChange={() =>
+                    toggleIdInList(selectedAgentIds, setSelectedAgentIds, ag.id)
+                  }
+                  aria-label={`Select ${ag.businessName}`}
+                  className="mt-1 rounded border-neutral-300 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                    {ag.licenseNumber} · {ag.approvalStatus.toUpperCase()}
+                  </p>
+                  <p className="font-semibold text-sm truncate">{ag.businessName}</p>
+                  <p className="text-xs text-neutral-500 truncate">
+                    {ag.region} · {ag.phone} · Commission {ag.commissionRatePct}%
+                  </p>
+                </div>
               </div>
-              <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto shrink-0">
+              <div className="grid grid-cols-3 sm:flex gap-2 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => handleAgentApprove(ag, 'approved', 5)}
                   className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold text-center cursor-pointer"
                 >
-                  Approve (5%)
+                  Approve
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAgentApprove(ag, 'suspended', ag.commissionRatePct)}
-                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold text-center cursor-pointer"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold text-center cursor-pointer"
                 >
-                  Suspend
+                  {lang === 'sw' ? 'Bloku' : 'Block'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteConfirm({
+                      titleSw: `Futa Wakala: ${ag.businessName}?`,
+                      titleEn: `Delete Agent: ${ag.businessName}?`,
+                      items: [`${ag.businessName} (${ag.licenseNumber})`],
+                      onConfirm: async () => {
+                        setBulkBusy(true);
+                        try {
+                          await adminBulkDeleteAgents([ag]);
+                          setDeleteConfirm(null);
+                          setFeedback(`Deleted ${ag.businessName}.`);
+                        } finally {
+                          setBulkBusy(false);
+                        }
+                      },
+                    })
+                  }
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 text-xs font-semibold text-center cursor-pointer"
+                >
+                  {lang === 'sw' ? 'Futa' : 'Delete'}
                 </button>
               </div>
             </div>
@@ -2563,6 +3431,18 @@ export function AdminConsoleModule({
         </div>
       )}
 
+      {tab === 'notifications' && (
+        <AdminNotificationsCenter
+          lang={lang}
+          users={users}
+          agents={agents}
+          stations={stations}
+          orders={orders}
+          auditLogs={auditLogs}
+          onNotifySuccess={(msg) => setFeedback(msg)}
+        />
+      )}
+
       {tab === 'orders' && (() => {
         const emergencyCount = orders.filter(
           (o) => o.isEmergency && o.status !== 'delivered' && o.status !== 'cancelled'
@@ -2876,6 +3756,67 @@ export function AdminConsoleModule({
           }));
         }}
       />
+
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-5 sm:p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#D92027] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
+                  {lang === 'sw' ? deleteConfirm.titleSw : deleteConfirm.titleEn}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+                  {lang === 'sw'
+                    ? 'Hatua hii itafuta taarifa za wahusika hawa kwenye mfumo wa OILCOM.'
+                    : 'This will remove the selected records from the OILCOM system.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-neutral-50 dark:bg-[#091022] border border-neutral-200 dark:border-blue-950 p-3 max-h-40 overflow-y-auto space-y-1 text-xs">
+              {deleteConfirm.items.slice(0, 6).map((item, i) => (
+                <p key={i} className="text-neutral-700 dark:text-neutral-200 truncate">
+                  • {item}
+                </p>
+              ))}
+              {deleteConfirm.items.length > 6 && (
+                <p className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                  +{deleteConfirm.items.length - 6}{' '}
+                  {lang === 'sw' ? 'wengine' : 'more'}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setDeleteConfirm(null)}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-neutral-200 dark:border-blue-900 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer"
+              >
+                {lang === 'sw' ? 'Ghairi' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => deleteConfirm.onConfirm()}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#D92027] hover:bg-[#b8191f] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {bulkBusy
+                  ? lang === 'sw'
+                    ? 'Inafuta...'
+                    : 'Deleting...'
+                  : lang === 'sw'
+                    ? 'Ndiyo, Futa'
+                    : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
