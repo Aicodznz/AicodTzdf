@@ -5055,13 +5055,13 @@ function StationsMapWorkspace({
                 (activeTarget.petrolPriceTzs || activeTarget.dieselPriceTzs) && (
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-xs">
                     <div>
-                      <p className="opacity-70">Petrol (Demo)</p>
+                      <p className="opacity-70">Petrol</p>
                       <p className="font-mono-num font-bold text-[#F5B800]">
                         {formatTzs(activeTarget.petrolPriceTzs || 0)}/L
                       </p>
                     </div>
                     <div>
-                      <p className="opacity-70">Diesel (Demo)</p>
+                      <p className="opacity-70">Diesel</p>
                       <p className="font-mono-num font-bold text-[#F5B800]">
                         {formatTzs(activeTarget.dieselPriceTzs || 0)}/L
                       </p>

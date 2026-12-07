@@ -276,8 +276,8 @@ export const DEMO_PRODUCTS: Omit<Product, 'id'>[] = [
 
 export const DEMO_PROMOTIONS: Omit<Promotion, 'id'>[] = [
   {
-    titleSw: 'Pointi Mara 2 Kila Wikendi (Demo)',
-    titleEn: '2x Loyalty Points Every Weekend (Demo)',
+    titleSw: 'Pointi Mara 2 Kila Wikendi',
+    titleEn: '2x Loyalty Points Every Weekend',
     descriptionSw: 'Jaza mafuta au agiza gesi Jumamosi na Jumapili upate pointi maradufu.',
     descriptionEn: 'Refuel or order LPG cylinders on Sat–Sun to earn double points.',
     pointsMultiplier: 2,
@@ -285,8 +285,8 @@ export const DEMO_PROMOTIONS: Omit<Promotion, 'id'>[] = [
     active: true,
   },
   {
-    titleSw: 'Punguzo la Gesi 15kg Kwa Wanachama (Demo)',
-    titleEn: '15kg LPG Member Voucher Offer (Demo)',
+    titleSw: 'Punguzo la Gesi 15kg Kwa Wanachama',
+    titleEn: '15kg LPG Member Voucher Offer',
     descriptionSw: 'Komboa pointi 500 upate vocha ya TZS 5,000 kwenye mtungi wa 15kg.',
     descriptionEn: 'Redeem 500 points for a TZS 5,000 voucher on 15kg LPG.',
     pointsMultiplier: 1.5,

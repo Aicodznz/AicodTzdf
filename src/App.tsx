@@ -22,13 +22,11 @@ import {
   Globe,
   Home,
   LogOut,
-  Mail,
   MapPin,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Phone,
   Search,
   ShieldCheck,
   Store,
@@ -1359,227 +1357,125 @@ export default function App() {
           guestRoute === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
         }`}
       >
-        {/* Tier 1: Deep Navy Utility Bar (desktop/tablet only — keeps mobile sticky height <= 15%) */}
-        <div className="hidden sm:block bg-[#061A4D] text-white border-b border-white/10">
-          <div className="w-full px-3 sm:px-6 lg:px-10 h-9 flex items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
-            <div className="flex items-center gap-3 sm:gap-4 min-w-0 overflow-hidden">
+        {/* Single-Row Sticky 3-Zone Corporate Header */}
+        <header
+          className={`sticky top-0 z-30 bg-white/95 dark:bg-[#0B1326]/95 backdrop-blur-md border-b border-neutral-200/90 dark:border-blue-950 ${
+            guestRoute === 'home' ? 'shadow-xs' : 'shadow-sm'
+          }`}
+        >
+          <div
+            className={`w-full px-3 sm:px-6 lg:px-10 flex items-center justify-between gap-2 sm:gap-6 ${
+              guestRoute === 'stations'
+                ? 'h-12 sm:h-[64px]'
+                : 'h-[52px] sm:h-[64px]'
+            }`}
+          >
+            {/* Zone 1: Brand Wordmark */}
+            <button
+              type="button"
+              onClick={() => handleGuestNavigate('home')}
+              className="flex items-center shrink-0 cursor-pointer"
+            >
+              <OilcomWordmark
+                className={
+                  guestRoute === 'stations'
+                    ? 'h-7 sm:h-11 lg:h-12'
+                    : 'h-8 min-[390px]:h-9 sm:h-11 lg:h-12'
+                }
+              />
+            </button>
+
+            {/* Zone 2: Concise 5-Item Desktop Navigation */}
+            <nav
+              aria-label="Primary navigation"
+              className="hidden lg:flex items-center gap-6 xl:gap-8 text-[13.5px] font-bold"
+            >
+              <button
+                type="button"
+                onClick={() => handleGuestNavigate('home')}
+                className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  guestRoute === 'home'
+                    ? 'border-[#D92027] text-[#D92027] dark:text-[#F5B800] dark:border-[#F5B800]'
+                    : 'border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
+                }`}
+              >
+                {t(lang, 'navHome')}
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToHomeSection('kuhusu-oilcom')}
+                className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {lang === 'sw' ? 'Kuhusu Sisi' : 'About Us'}
+              </button>
               <button
                 type="button"
                 onClick={() => handleGuestNavigate('stations')}
-                className="inline-flex items-center gap-1.5 text-blue-100/95 hover:text-[#F5B800] transition-colors truncate cursor-pointer"
+                className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  guestRoute === 'stations'
+                    ? 'border-[#D92027] text-[#D92027] dark:text-[#F5B800] dark:border-[#F5B800]'
+                    : 'border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
+                }`}
               >
-                <MapPin className="w-3.5 h-3.5 text-[#D92027] shrink-0" />
-                <span className="truncate">Dar es Salaam, Tanzania</span>
+                {lang === 'sw' ? 'Vituo Yetu' : 'Stations'}
               </button>
-              <span className="hidden sm:inline-block h-3.5 w-px bg-white/20 shrink-0" />
-              <a
-                href="tel:+255736123456"
-                className="hidden sm:inline-flex items-center gap-1.5 text-blue-100/95 hover:text-[#F5B800] transition-colors shrink-0"
+              <button
+                type="button"
+                onClick={() => scrollToHomeSection('bei-na-ofa')}
+                className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Phone className="w-3.5 h-3.5 text-[#D92027] shrink-0" />
-                <span>+255 736 123 456</span>
-              </a>
-              <span className="hidden md:inline-block h-3.5 w-px bg-white/20 shrink-0" />
-              <a
-                href="mailto:info@oilcom.co.tz"
-                className="hidden md:inline-flex items-center gap-1.5 text-blue-100/95 hover:text-[#F5B800] transition-colors shrink-0"
+                {lang === 'sw' ? 'Bei & Ofa' : 'Rates & Offers'}
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToHomeSection('mawasiliano')}
+                className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Mail className="w-3.5 h-3.5 text-[#D92027] shrink-0" />
-                <span>info@oilcom.co.tz</span>
-              </a>
-            </div>
+                {lang === 'sw' ? 'Mawasiliano' : 'Contact'}
+              </button>
+            </nav>
 
+            {/* Zone 3: Compact Theme + Language Switcher & Primary Sign In CTA */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <div className="hidden sm:flex items-center gap-1.5 pr-1">
-                <a
-                  href="tel:+255736123456"
-                  aria-label={lang === 'sw' ? 'Piga Simu' : 'Call OILCOM'}
-                  className="w-6 h-6 rounded-full bg-[#1877F2] hover:opacity-90 text-white flex items-center justify-center transition-opacity"
-                >
-                  <Phone className="w-3 h-3" />
-                </a>
-                <a
-                  href="mailto:info@oilcom.co.tz"
-                  aria-label={lang === 'sw' ? 'Tuma Barua Pepe' : 'Email OILCOM'}
-                  className="w-6 h-6 rounded-full bg-[#D92027] hover:opacity-90 text-white flex items-center justify-center transition-opacity"
-                >
-                  <Mail className="w-3 h-3" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => handleGuestNavigate('stations')}
-                  aria-label={lang === 'sw' ? 'Ramani ya Vituo' : 'Station Map'}
-                  className="w-6 h-6 rounded-full bg-[#16A34A] hover:opacity-90 text-white flex items-center justify-center transition-opacity cursor-pointer"
-                >
-                  <MapPin className="w-3 h-3" />
-                </button>
-              </div>
-
-              <span className="hidden sm:inline-block h-4 w-px bg-white/20 shrink-0" />
-
+              <button
+                type="button"
+                onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
+                aria-label="Toggle language"
+                className="min-h-[36px] px-2.5 rounded-lg bg-neutral-100 dark:bg-blue-950/60 hover:bg-neutral-200 dark:hover:bg-blue-900/70 text-[#0B2A6F] dark:text-[#F5B800] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+                <span>{lang.toUpperCase()}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
                 aria-label="Toggle theme"
-                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#F5B800] cursor-pointer transition-colors"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-neutral-100 dark:bg-blue-950/60 hover:bg-neutral-200 dark:hover:bg-blue-900/70 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
               >
                 {theme === 'light' ? (
-                  <Moon className="w-3.5 h-3.5" />
+                  <Moon className="w-4 h-4" />
                 ) : (
-                  <Sun className="w-3.5 h-3.5" />
+                  <Sun className="w-4 h-4" />
                 )}
               </button>
-
               <button
                 type="button"
-                onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
-                className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                onClick={() => {
+                  setPendingAuthRoute(null);
+                  setShowAuthScreen(true);
+                }}
+                className="rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.28)] transition-colors min-h-[36px] sm:min-h-0 px-3.5 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]"
               >
-                <svg
-                  viewBox="0 0 24 16"
-                  className="w-4 h-2.5 rounded-[2px] shrink-0"
-                  aria-hidden="true"
-                >
-                  <rect width="24" height="16" fill="#1EB53A" />
-                  <polygon points="0,16 24,0 24,16" fill="#00A3DD" />
-                  <path d="M-2 17 L26 -1" stroke="#FCD116" strokeWidth="5.2" />
-                  <path d="M-2 17 L26 -1" stroke="#111111" strokeWidth="3.2" />
-                </svg>
-                <span>{lang === 'sw' ? 'Swahili' : 'English'}</span>
+                <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'sw' ? 'Ingia / Sajili' : 'Sign In / Register'}</span>
               </button>
             </div>
           </div>
-        </div>
-
-        {/* Public Sticky Corporate Navigation Bar */}
-        <header
-          className={`sticky top-0 z-30 bg-white dark:bg-[#0B1326] ${
-            guestRoute === 'home'
-              ? 'shadow-none border-b-0'
-              : 'shadow-sm lg:shadow-md border-b border-neutral-200/90 dark:border-blue-950'
-          }`}
-        >
-          {/* Tier 2: Crisp White Main Navigation Bar */}
-          <div className="relative text-neutral-900 dark:text-white">
-            <div
-              className={`relative z-10 w-full px-3 sm:px-6 lg:px-10 flex items-center justify-between gap-2 sm:gap-6 ${
-                guestRoute === 'stations'
-                  ? 'h-12 sm:h-[64px]'
-                  : 'h-[52px] sm:h-[64px]'
-              }`}
-            >
-              {/* Brand Wordmark */}
-              <button
-                type="button"
-                onClick={() => handleGuestNavigate('home')}
-                className="flex items-center shrink-0 cursor-pointer relative z-20"
-              >
-                <OilcomWordmark
-                  className={
-                    guestRoute === 'stations'
-                      ? 'h-7 sm:h-12 lg:h-[52px]'
-                      : 'h-8 min-[390px]:h-9 sm:h-12 lg:h-[52px]'
-                  }
-                />
-              </button>
-
-              {/* Center Navigation Links (Desktop) */}
-              <nav className="hidden lg:flex items-center gap-4 xl:gap-6 text-[13.5px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => handleGuestNavigate('home')}
-                  className={`px-4 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    guestRoute === 'home'
-                      ? 'bg-[#D92027] text-white shadow-[0_4px_12px_rgba(217,32,39,0.32)]'
-                      : 'text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027]'
-                  }`}
-                >
-                  <Home className="w-3.5 h-3.5" />
-                  <span>{t(lang, 'navHome')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollToHomeSection('kuhusu-oilcom')}
-                  className="py-1.5 text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {lang === 'sw' ? 'Kuhusu Sisi' : 'About Us'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGuestNavigate('gas')}
-                  className="py-1.5 text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {lang === 'sw' ? 'Huduma Zetu' : 'Our Services'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGuestNavigate('stations')}
-                  className={`px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    guestRoute === 'stations'
-                      ? 'bg-[#D92027] text-white shadow-sm'
-                      : 'text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
-                  }`}
-                >
-                  {lang === 'sw' ? 'Vituo Yetu' : 'Stations'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGuestNavigate('fuel')}
-                  className="py-1.5 text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {t(lang, 'navFuel')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollToHomeSection('habari-muhimu')}
-                  className="py-1.5 text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {lang === 'sw' ? 'Habari' : 'News'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollToHomeSection('mawasiliano')}
-                  className="py-1.5 text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {lang === 'sw' ? 'Mawasiliano' : 'Contact'}
-                </button>
-              </nav>
-
-              {/* Right Compact Mobile Controls + Primary Sign In / Register CTA */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
-                  aria-label="Toggle language"
-                  className="sm:hidden min-h-[36px] px-2 rounded-full bg-neutral-100 dark:bg-blue-950/60 text-[#0B2A6F] dark:text-[#F5B800] text-[11px] font-bold cursor-pointer transition-colors"
-                >
-                  {lang.toUpperCase()}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                  aria-label="Toggle theme"
-                  className="sm:hidden min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-neutral-100 dark:bg-blue-950/60 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
-                >
-                  {theme === 'light' ? (
-                    <Moon className="w-3.5 h-3.5" />
-                  ) : (
-                    <Sun className="w-3.5 h-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingAuthRoute(null);
-                    setShowAuthScreen(true);
-                  }}
-                  className="rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.34)] transition-colors min-h-[36px] sm:min-h-0 px-3 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]"
-                >
-                  <UserIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{lang === 'sw' ? 'Ingia / Sajili' : 'Sign In / Register'}</span>
-                </button>
-              </div>
-            </div>
+          {/* Clean 3-Color OILCOM Architectural Accent Line */}
+          <div className="h-[3px] w-full grid grid-cols-3" aria-hidden="true">
+            <span className="bg-[#0B2A6F]" />
+            <span className="bg-[#D92027]" />
+            <span className="bg-[#F5B800]" />
           </div>
         </header>
 

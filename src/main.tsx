@@ -5,7 +5,24 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-registerSW({ immediate: true });
+if (import.meta.env.PROD) {
+  registerSW({ immediate: true });
+} else {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((reg) => {
+        void reg.unregister();
+      });
+    });
+  }
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    window.caches.keys().then((keys) => {
+      keys.forEach((k) => {
+        void window.caches.delete(k);
+      });
+    });
+  }
+}
 
 // Google Maps Platform Demo Key Quota Defense (Tier 1)
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
