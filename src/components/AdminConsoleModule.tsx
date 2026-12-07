@@ -6,6 +6,7 @@ import {
   Compass,
   Download,
   FileSpreadsheet,
+  FileText,
   Globe,
   Hexagon,
   MapPin,
@@ -70,6 +71,7 @@ import type {
   AgentProfile,
   AuditLogEntry,
   BusinessAccount,
+  DeliveryRecord,
   GasOrder,
   HomepageSlide,
   Language,
@@ -89,6 +91,8 @@ import { AdminNotificationsCenter } from './AdminNotificationsCenter';
 import { HomepageSlidesManager } from './HomepageSlidesManager';
 import { MapLocationPickerModal } from './MapLocationPickerModal';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
+import { OrderTrackingMap } from './OrderTrackingMap';
+import { ReceiptPreviewModal } from './ReceiptPreviewModal';
 
 interface AdminConsoleModuleProps {
   lang: Language;
@@ -96,6 +100,7 @@ interface AdminConsoleModuleProps {
   businesses: BusinessAccount[];
   agents: AgentProfile[];
   orders: GasOrder[];
+  deliveries?: DeliveryRecord[];
   products: Product[];
   stations: Station[];
   stationStaff: StationStaffMember[];
@@ -114,6 +119,7 @@ export function AdminConsoleModule({
   businesses,
   agents,
   orders,
+  deliveries = [],
   products,
   stations,
   stationStaff,
@@ -182,6 +188,12 @@ export function AdminConsoleModule({
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
   const [selectedBusinessIds, setSelectedBusinessIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<GasOrder | null>(null);
+  const [logSearch, setLogSearch] = useState('');
+  const [logCategory, setLogCategory] = useState<
+    'all' | 'auth' | 'users' | 'orders' | 'notifications' | 'catalog'
+  >('all');
   const [deleteConfirm, setDeleteConfirm] = useState<{
     titleSw: string;
     titleEn: string;
@@ -3513,98 +3525,144 @@ export function AdminConsoleModule({
                   return (
                   <div
                     key={ord.id}
-                    className={`rounded-2xl bg-white dark:bg-[#0E172E] border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                    className={`rounded-2xl bg-white dark:bg-[#0E172E] border p-4 sm:p-5 space-y-3 ${
                       ord.isEmergency
                         ? 'border-red-300 dark:border-red-900'
                         : 'border-neutral-200 dark:border-blue-950'
                     }`}
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
-                          {ord.orderNumber}
-                        </span>
-                        {ord.isEmergency && (
-                          <span className="inline-flex items-center gap-1 font-bold text-[#D92027] dark:text-red-400">
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            EMERGENCY FUEL
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                            {ord.orderNumber}
                           </span>
-                        )}
-                        <span className="font-mono-num uppercase text-[11px] text-neutral-500">
-                          {ord.status} · {ord.paymentStatus}
-                        </span>
-                      </div>
-                      <p className="font-semibold text-sm text-neutral-900 dark:text-white">
-                        {ord.itemsSummary}
-                      </p>
-                      <p className="text-xs text-neutral-600 dark:text-neutral-300">
-                        {ord.customerName} ({ord.customerPhone}) · {ord.deliveryAddress}
-                      </p>
-                      {(ord.vehicleDetails || ord.attendantName || stationLabel) && (
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                          {stationLabel}
-                          {ord.vehicleDetails ? ` · ${ord.vehicleDetails}` : ''}
-                          {ord.attendantName
-                            ? ` · ${lang === 'sw' ? 'Mhudumu' : 'Attendant'}: ${ord.attendantName}`
-                            : ''}
+                          {ord.isEmergency && (
+                            <span className="inline-flex items-center gap-1 font-bold text-[#D92027] dark:text-red-400">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              EMERGENCY FUEL
+                            </span>
+                          )}
+                          <span className="font-mono-num uppercase text-[11px] text-neutral-500">
+                            {ord.status} · {ord.paymentStatus}
+                          </span>
+                        </div>
+                        <p className="font-semibold text-sm text-neutral-900 dark:text-white">
+                          {ord.itemsSummary}
                         </p>
-                      )}
-                      {typeof ord.gpsLat === 'number' && typeof ord.gpsLng === 'number' && (
-                        <a
-                          href={`https://www.google.com/maps/dir/?api=1&destination=${ord.gpsLat},${ord.gpsLng}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B2A6F] dark:text-[#F5B800] hover:underline"
-                        >
-                          <MapPin className="w-3 h-3" />
-                          GPS: {ord.gpsLat.toFixed(4)}, {ord.gpsLng.toFixed(4)}
-                        </a>
-                      )}
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                          {ord.customerName} ({ord.customerPhone}) · {ord.deliveryAddress}
+                        </p>
+                        {(ord.vehicleDetails || ord.attendantName || stationLabel) && (
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {stationLabel}
+                            {ord.vehicleDetails ? ` · ${ord.vehicleDetails}` : ''}
+                            {ord.attendantName
+                              ? ` · ${lang === 'sw' ? 'Mhudumu' : 'Attendant'}: ${ord.attendantName}`
+                              : ''}
+                          </p>
+                        )}
+                        {typeof ord.gpsLat === 'number' && typeof ord.gpsLng === 'number' && (
+                          <a
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${ord.gpsLat},${ord.gpsLng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B2A6F] dark:text-[#F5B800] hover:underline"
+                          >
+                            <MapPin className="w-3 h-3" />
+                            GPS: {ord.gpsLat.toFixed(4)}, {ord.gpsLng.toFixed(4)}
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+                        <span className="font-mono-num font-bold text-sm text-neutral-900 dark:text-white">
+                          {formatTzs(ord.totalTzs)}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ord.status !== 'cancelled' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTrackingOrderId(
+                                    trackingOrderId === ord.id ? null : ord.id
+                                  )
+                                }
+                                className="px-3 py-1.5 rounded-lg border border-[#0B2A6F]/25 dark:border-blue-900 text-[#0B2A6F] dark:text-[#F5B800] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <MapPin className="w-3.5 h-3.5" />
+                                <span>
+                                  {trackingOrderId === ord.id
+                                    ? lang === 'sw'
+                                      ? 'Funga Ramani'
+                                      : 'Hide Map'
+                                    : lang === 'sw'
+                                      ? 'Ramani Live'
+                                      : 'Live Map'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setReceiptOrder(ord)}
+                                className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-blue-900 text-neutral-700 dark:text-neutral-200 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800]" />
+                                <span>{lang === 'sw' ? 'Risiti' : 'Receipt'}</span>
+                              </button>
+                            </>
+                          )}
+                          {ord.status !== 'delivered' && ord.status !== 'cancelled' && (
+                            <>
+                              {ord.status === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdminOrderStatus(ord, 'confirmed')}
+                                  className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white text-xs font-semibold cursor-pointer"
+                                >
+                                  {lang === 'sw' ? 'Thibitisha' : 'Confirm'}
+                                </button>
+                              )}
+                              {(ord.status === 'pending' ||
+                                ord.status === 'confirmed' ||
+                                ord.status === 'processing') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdminOrderStatus(ord, 'dispatched')}
+                                  className="px-3 py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] text-xs font-bold cursor-pointer"
+                                >
+                                  {lang === 'sw' ? 'Tuma Dereva' : 'Dispatch'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleAdminOrderStatus(ord, 'delivered')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {lang === 'sw' ? 'Kamilisha' : 'Complete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleAdminOrderStatus(ord, 'cancelled')}
+                                className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-900 text-red-600 text-xs font-semibold cursor-pointer"
+                              >
+                                {lang === 'sw' ? 'Sitisha' : 'Cancel'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-                      <span className="font-mono-num font-bold text-sm text-neutral-900 dark:text-white">
-                        {formatTzs(ord.totalTzs)}
-                      </span>
-                      {ord.status !== 'delivered' && ord.status !== 'cancelled' && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {ord.status === 'pending' && (
-                            <button
-                              type="button"
-                              onClick={() => handleAdminOrderStatus(ord, 'confirmed')}
-                              className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white text-xs font-semibold cursor-pointer"
-                            >
-                              {lang === 'sw' ? 'Thibitisha' : 'Confirm'}
-                            </button>
-                          )}
-                          {(ord.status === 'pending' ||
-                            ord.status === 'confirmed' ||
-                            ord.status === 'processing') && (
-                            <button
-                              type="button"
-                              onClick={() => handleAdminOrderStatus(ord, 'dispatched')}
-                              className="px-3 py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] text-xs font-bold cursor-pointer"
-                            >
-                              {lang === 'sw' ? 'Tuma Dereva' : 'Dispatch'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleAdminOrderStatus(ord, 'delivered')}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            {lang === 'sw' ? 'Kamilisha' : 'Complete'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleAdminOrderStatus(ord, 'cancelled')}
-                            className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-900 text-red-600 text-xs font-semibold cursor-pointer"
-                          >
-                            {lang === 'sw' ? 'Sitisha' : 'Cancel'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {trackingOrderId === ord.id && ord.status !== 'cancelled' && (
+                      <OrderTrackingMap
+                        lang={lang}
+                        order={ord}
+                        delivery={deliveries.find((d) => d.orderId === ord.id)}
+                        stations={stations}
+                        googleMapsApiKey={googleMapsApiKey}
+                      />
+                    )}
                   </div>
                   );
                 })}
@@ -3715,29 +3773,160 @@ export function AdminConsoleModule({
         </div>
       )}
 
-      {tab === 'logs' && (
-        <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 divide-y divide-neutral-100 dark:divide-blue-950">
-          {auditLogs.length === 0 ? (
-            <p className="text-xs text-neutral-500 py-8 text-center">No audit logs yet.</p>
-          ) : (
-            auditLogs.map((log) => (
-              <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs">
-                <div className="min-w-0">
-                  <p className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] truncate">
-                    {log.action} · {log.targetCollection}/{log.targetId}
-                  </p>
-                  <p className="text-neutral-600 dark:text-neutral-300 mt-0.5 break-words">
-                    {log.summary}
-                  </p>
-                </div>
-                <span className="text-neutral-400 font-mono-num shrink-0">
-                  {log.actorEmail} · {formatTimestamp(log.createdAt)}
-                </span>
+      {tab === 'logs' && (() => {
+        const q = logSearch.trim().toLowerCase();
+        const filteredLogs = auditLogs.filter((log) => {
+          const act = log.action.toUpperCase();
+          if (logCategory === 'auth') {
+            if (
+              !act.includes('LOGIN') &&
+              !act.includes('LOGOUT') &&
+              !act.includes('REGISTER')
+            ) {
+              return false;
+            }
+          } else if (logCategory === 'users') {
+            if (
+              !act.includes('USER') &&
+              !act.includes('PROVISION') &&
+              !act.includes('AGENT') &&
+              !act.includes('BUSINESS')
+            ) {
+              return false;
+            }
+          } else if (logCategory === 'orders') {
+            if (!act.includes('ORDER') && !act.includes('REWARD')) return false;
+          } else if (logCategory === 'notifications') {
+            if (!act.includes('NOTIFICATION')) return false;
+          } else if (logCategory === 'catalog') {
+            if (
+              !act.includes('STATION') &&
+              !act.includes('SLIDE') &&
+              !act.includes('PRODUCT') &&
+              !act.includes('SETTINGS')
+            ) {
+              return false;
+            }
+          }
+          if (!q) return true;
+          return (
+            log.action.toLowerCase().includes(q) ||
+            log.summary.toLowerCase().includes(q) ||
+            (log.actorEmail || '').toLowerCase().includes(q) ||
+            log.targetCollection.toLowerCase().includes(q) ||
+            log.targetId.toLowerCase().includes(q)
+          );
+        });
+
+        const handleExportLogsCsv = () => {
+          const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+          const header = [
+            'Timestamp',
+            'Action',
+            'Actor Email',
+            'Target Collection',
+            'Target ID',
+            'Summary',
+          ].join(',');
+          const rows = filteredLogs.map((l) =>
+            [
+              esc(formatTimestamp(l.createdAt)),
+              esc(l.action),
+              esc(l.actorEmail || ''),
+              esc(l.targetCollection),
+              esc(l.targetId),
+              esc(l.summary),
+            ].join(',')
+          );
+          downloadTextFile(
+            [header, ...rows].join('\n'),
+            `oilcom-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`,
+            'text/csv;charset=utf-8'
+          );
+        };
+
+        return (
+          <div className="space-y-3.5">
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder={
+                    lang === 'sw'
+                      ? 'Tafuta tukio, barua pepe, au muhtasari...'
+                      : 'Search action, email, target, or summary...'
+                  }
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
+                />
               </div>
-            ))
-          )}
-        </div>
-      )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ['all', lang === 'sw' ? 'Zote' : 'All'],
+                    ['auth', lang === 'sw' ? 'Vikao/Login' : 'Sessions'],
+                    ['users', lang === 'sw' ? 'Wahusika' : 'Users'],
+                    ['orders', lang === 'sw' ? 'Oda' : 'Orders'],
+                    ['notifications', lang === 'sw' ? 'Taarifa' : 'Alerts'],
+                    ['catalog', lang === 'sw' ? 'Vituo/Mfumo' : 'Catalog'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setLogCategory(k)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      logCategory === k
+                        ? 'bg-[#0B2A6F] text-[#F5B800]'
+                        : 'bg-neutral-100 dark:bg-blue-950/50 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={filteredLogs.length === 0}
+                  onClick={handleExportLogsCsv}
+                  className="px-3 py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV ({filteredLogs.length})</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 divide-y divide-neutral-100 dark:divide-blue-950">
+              {filteredLogs.length === 0 ? (
+                <p className="text-xs text-neutral-500 py-8 text-center">
+                  {lang === 'sw' ? 'Hakuna kumbukumbu za ukaguzi.' : 'No matching audit logs.'}
+                </p>
+              ) : (
+                filteredLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] truncate">
+                        {log.action} · {log.targetCollection}/{log.targetId}
+                      </p>
+                      <p className="text-neutral-600 dark:text-neutral-300 mt-0.5 break-words">
+                        {log.summary}
+                      </p>
+                    </div>
+                    <span className="text-neutral-400 font-mono-num shrink-0">
+                      {log.actorEmail} · {formatTimestamp(log.createdAt)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        );
+      })()}
       <MapLocationPickerModal
         lang={lang}
         open={stationMapOpen}
@@ -3817,6 +4006,18 @@ export function AdminConsoleModule({
           </div>
         </div>
       )}
+
+      <ReceiptPreviewModal
+        lang={lang}
+        order={receiptOrder}
+        stations={stations}
+        delivery={
+          receiptOrder
+            ? deliveries.find((d) => d.orderId === receiptOrder.id)
+            : undefined
+        }
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }

@@ -1,6 +1,17 @@
 import { jsPDF } from 'jspdf';
 import type { BusinessAccount, GasOrder, Invoice, Language } from '../types/oilcom';
 
+export interface OrderReceiptMeta {
+  stationName?: string;
+  attendantName?: string;
+  createdAtLabel?: string;
+}
+
+export function getReceiptVerificationCode(orderNumber: string): string {
+  const clean = orderNumber.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  return `OIL-VER-${clean.slice(-8) || '000001'}`;
+}
+
 function drawOilcomPdfHeader(
   doc: jsPDF,
   subtitle: string,
@@ -45,16 +56,22 @@ export function downloadOrderReceiptPdf(
     | 'status'
     | 'voucherCode'
     | 'discountTzs'
+    | 'isEmergency'
+    | 'emergencyFeeTzs'
+    | 'vehicleDetails'
+    | 'attendantName'
   >,
-  lang: Language = 'sw'
+  lang: Language = 'sw',
+  meta?: OrderReceiptMeta
 ): void {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const verifyCode = getReceiptVerificationCode(order.orderNumber);
 
   drawOilcomPdfHeader(
     doc,
     lang === 'sw'
-      ? 'Risiti Rasmi ya Oda — Huduma Zote za Oilcom, Sehemu Moja'
-      : 'Official Order Receipt — OILCOM Energy & LPG Ecosystem',
+      ? 'Risiti Rasmi ya Kidijitali — Huduma Zote za Oilcom, Sehemu Moja'
+      : 'Official Digital Receipt — OILCOM Energy & LPG Ecosystem',
     92
   );
 
@@ -63,66 +80,105 @@ export function downloadOrderReceiptPdf(
   doc.setFont('helvetica', 'bold');
   doc.text(`RECEIPT / RISITI: ${order.orderNumber}`, 40, 132);
 
+  doc.setFontSize(9);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Verify Ref: ${verifyCode}`, 415, 132);
+
   doc.setTextColor(30, 41, 59);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Customer: ${order.customerName}`, 40, 154);
-  doc.text(`Phone: ${order.customerPhone || '-'}`, 40, 170);
+  let infoY = 154;
+  if (meta?.createdAtLabel) {
+    doc.text(`Date / Tarehe: ${meta.createdAtLabel}`, 40, infoY);
+    infoY += 16;
+  }
+  doc.text(`Customer: ${order.customerName}`, 40, infoY);
+  infoY += 16;
+  doc.text(`Phone: ${order.customerPhone || '-'}`, 40, infoY);
+  infoY += 16;
   doc.text(
-    `Fulfillment: ${order.fulfillmentType.toUpperCase()} (${order.orderKind.toUpperCase()})`,
+    `Service: ${order.fulfillmentType.toUpperCase()} (${order.orderKind.toUpperCase()})${order.isEmergency ? ' · EMERGENCY FUEL' : ''}`,
     40,
-    186
+    infoY
   );
-  doc.text(`Address / Station: ${order.deliveryAddress}`, 40, 202);
+  infoY += 16;
+  if (meta?.stationName) {
+    doc.text(`Station / Hub: ${meta.stationName}`, 40, infoY);
+    infoY += 16;
+  }
+  doc.text(`Address: ${order.deliveryAddress}`, 40, infoY, { maxWidth: 500 });
+  infoY += 16;
+  if (order.vehicleDetails) {
+    doc.text(`Vehicle: ${order.vehicleDetails}`, 40, infoY);
+    infoY += 16;
+  }
+  const staffLabel = meta?.attendantName || order.attendantName;
+  if (staffLabel) {
+    doc.text(`Attendant / Driver: ${staffLabel}`, 40, infoY);
+    infoY += 16;
+  }
   doc.text(
     `Payment: ${order.paymentMethod.replace(/_/g, ' ').toUpperCase()} · ${order.paymentStatus.toUpperCase()}`,
     40,
-    218
+    infoY
   );
-  doc.text(`Order Status: ${order.status.toUpperCase()}`, 40, 234);
+  infoY += 16;
+  doc.text(`Order Status: ${order.status.toUpperCase()}`, 40, infoY);
+  infoY += 20;
 
   doc.setDrawColor(215, 223, 235);
-  doc.line(40, 254, 555, 254);
+  doc.line(40, infoY, 555, infoY);
 
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(11, 42, 111);
-  doc.text('Items / Bidhaa', 40, 276);
-  doc.text('Amount (TZS)', 440, 276);
-  doc.line(40, 286, 555, 286);
+  doc.text('Items / Bidhaa', 40, infoY + 22);
+  doc.text('Amount (TZS)', 440, infoY + 22);
+  doc.line(40, infoY + 32, 555, infoY + 32);
 
   const discount = Math.max(0, Number(order.discountTzs) || 0);
-  const subtotal = order.totalTzs + discount;
+  const emergencyFee =
+    order.isEmergency && Number.isFinite(order.emergencyFeeTzs)
+      ? Math.max(0, Number(order.emergencyFeeTzs) || 0)
+      : 0;
+  const itemsSubtotal = Math.max(0, order.totalTzs + discount - emergencyFee);
 
+  let rowY = infoY + 56;
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(30, 41, 59);
-  doc.text(order.itemsSummary, 40, 310, { maxWidth: 380 });
-  doc.text(`TZS ${subtotal.toLocaleString('en-US')}`, 440, 310);
+  doc.text(order.itemsSummary, 40, rowY, { maxWidth: 380 });
+  doc.text(`TZS ${itemsSubtotal.toLocaleString('en-US')}`, 440, rowY);
+  rowY += 28;
 
-  let nextY = 344;
+  if (emergencyFee > 0) {
+    doc.text('Emergency Roadside Dispatch Fee', 40, rowY);
+    doc.text(`TZS ${emergencyFee.toLocaleString('en-US')}`, 440, rowY);
+    rowY += 24;
+  }
+
   if (discount > 0) {
     doc.setTextColor(217, 32, 39);
     doc.text(
       `Rewards Voucher Discount${order.voucherCode ? ` (${order.voucherCode})` : ''}`,
       40,
-      nextY
+      rowY
     );
-    doc.text(`- TZS ${discount.toLocaleString('en-US')}`, 440, nextY);
-    nextY += 24;
+    doc.text(`- TZS ${discount.toLocaleString('en-US')}`, 440, rowY);
+    rowY += 24;
   }
 
   doc.setDrawColor(215, 223, 235);
-  doc.line(40, nextY, 555, nextY);
+  doc.line(40, rowY, 555, rowY);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(11, 42, 111);
-  doc.text('TOTAL PAID / JUMLA', 40, nextY + 24);
-  doc.text(`TZS ${order.totalTzs.toLocaleString('en-US')}`, 440, nextY + 24);
+  doc.text('TOTAL / JUMLA', 40, rowY + 24);
+  doc.text(`TZS ${order.totalTzs.toLocaleString('en-US')}`, 440, rowY + 24);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    'OILCOM SUPER APP Sandbox Receipt. Keep this receipt for loyalty verification & support.',
+    `OILCOM SUPER APP Digital Receipt (${verifyCode}). Keep for verification & support.`,
     40,
     780
   );

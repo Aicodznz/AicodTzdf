@@ -24,6 +24,8 @@ import { initiateSandboxPayment } from './api';
 import type {
   AgentProfile,
   BusinessAccount,
+  DeliveryRecord,
+  GasOrder,
   HomepageSlide,
   OilcomUser,
   OrderStatus,
@@ -1387,5 +1389,65 @@ export async function adminBulkDeleteBusinesses(
   return targetBusinesses.length;
 }
 
+export async function upsertDeliveryLiveLocation(params: {
+  order: GasOrder;
+  existingDelivery?: DeliveryRecord | null;
+  driverUid: string;
+  driverName: string;
+  driverPhone?: string;
+  vehiclePlate?: string;
+  lat: number;
+  lng: number;
+  etaMinutes?: number;
+  isAdmin?: boolean;
+}): Promise<string> {
+  const safeLat = Number(params.lat.toFixed(6));
+  const safeLng = Number(params.lng.toFixed(6));
+  const canUpdateExisting =
+    params.existingDelivery &&
+    params.existingDelivery.status !== 'delivered' &&
+    (params.isAdmin || params.existingDelivery.agentUid === params.driverUid);
 
+  if (canUpdateExisting && params.existingDelivery) {
+    const patch: Record<string, unknown> = {
+      driverLat: safeLat,
+      driverLng: safeLng,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof params.etaMinutes === 'number' && Number.isFinite(params.etaMinutes)) {
+      patch.etaMinutes = Math.max(1, Math.round(params.etaMinutes));
+    }
+    try {
+      await updateDoc(doc(db, 'deliveries', params.existingDelivery.id), patch);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `deliveries/${params.existingDelivery.id}`
+      );
+    }
+    return params.existingDelivery.id;
+  }
 
+  const delId = makeId('del');
+  try {
+    await setDoc(doc(db, 'deliveries', delId), {
+      orderId: params.order.id,
+      orderNumber: params.order.orderNumber,
+      customerId: params.order.customerId,
+      agentUid: params.driverUid,
+      driverName: (params.driverName.trim() || 'OILCOM Driver').slice(0, 100),
+      driverPhone: (params.driverPhone || '').trim().slice(0, 32),
+      vehiclePlate: (params.vehiclePlate || 'OILCOM').trim().slice(0, 24),
+      status: 'en_route',
+      etaMinutes: Math.max(1, Math.round(params.etaMinutes ?? 20)),
+      driverLat: safeLat,
+      driverLng: safeLng,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `deliveries/${delId}`);
+  }
+  return delId;
+}

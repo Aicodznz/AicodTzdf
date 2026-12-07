@@ -433,7 +433,7 @@ service cloud.firestore {
 
     function isValidDelivery(data) {
       return data.keys().hasAll(['orderId', 'orderNumber', 'customerId', 'agentUid', 'driverName', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderId', 'orderNumber', 'customerId', 'agentUid', 'driverName', 'driverPhone', 'vehiclePlate', 'status', 'etaMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'orderNumber', 'customerId', 'agentUid', 'driverName', 'driverPhone', 'vehiclePlate', 'status', 'etaMinutes', 'driverLat', 'driverLng', 'createdAt', 'updatedAt'])
         && isValidString(data.orderId, 1, 128)
         && isValidString(data.orderNumber, 4, 40)
         && isValidId(data.customerId)
@@ -443,6 +443,8 @@ service cloud.firestore {
         && (!('vehiclePlate' in data) || isValidString(data.vehiclePlate, 0, 24))
         && data.status in ['assigned', 'en_route', 'arrived', 'delivered']
         && (!('etaMinutes' in data) || isNonNegNumber(data.etaMinutes))
+        && (!('driverLat' in data) || ((data.driverLat is int || data.driverLat is float) && data.driverLat >= -90 && data.driverLat <= 90))
+        && (!('driverLng' in data) || ((data.driverLng is int || data.driverLng is float) && data.driverLng >= -180 && data.driverLng <= 180))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

@@ -1,13 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  FileText,
   Fuel,
   MapPin,
   Navigation,
   Phone,
   QrCode,
+  Radio,
   Search,
   Truck,
   UserCheck,
@@ -16,7 +18,11 @@ import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firest
 import { t } from '../i18n/translations';
 import { verifySignedQr } from '../lib/api';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { createNotification, makeId } from '../lib/firestoreActions';
+import {
+  createNotification,
+  makeId,
+  upsertDeliveryLiveLocation,
+} from '../lib/firestoreActions';
 import type {
   DeliveryRecord,
   GasOrder,
@@ -28,7 +34,9 @@ import type {
   UserRole,
 } from '../types/oilcom';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
+import { OrderTrackingMap } from './OrderTrackingMap';
 import { QrCameraScannerModal } from './QrCameraScannerModal';
+import { ReceiptPreviewModal } from './ReceiptPreviewModal';
 
 interface PumpAttendantModuleProps {
   lang: Language;
@@ -38,6 +46,7 @@ interface PumpAttendantModuleProps {
   orders: GasOrder[];
   deliveries: DeliveryRecord[];
   settings: SystemSettings;
+  googleMapsApiKey?: string;
 }
 
 export function PumpAttendantModule({
@@ -48,6 +57,7 @@ export function PumpAttendantModule({
   orders,
   deliveries,
   settings,
+  googleMapsApiKey = '',
 }: PumpAttendantModuleProps) {
   const isAllowed =
     effectiveRole === 'pump_attendant' || effectiveRole === 'admin';
@@ -90,6 +100,125 @@ export function PumpAttendantModule({
   const [feedback, setFeedback] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [qrBusy, setQrBusy] = useState(false);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<GasOrder | null>(null);
+  const [sharingOrderId, setSharingOrderId] = useState<string | null>(null);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+  const watchIdRef = useRef<number | null>(null);
+  const lastPushMsRef = useRef<number>(0);
+  const deliveriesRef = useRef(deliveries);
+  deliveriesRef.current = deliveries;
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+
+  const stopGpsSharing = () => {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.geolocation &&
+      watchIdRef.current !== null
+    ) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = null;
+    setSharingOrderId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation &&
+        watchIdRef.current !== null
+      ) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  const toggleLiveGpsSharing = (order: GasOrder) => {
+    if (sharingOrderId === order.id) {
+      stopGpsSharing();
+      setGpsStatusMsg(
+        lang === 'sw'
+          ? `Utangazaji wa GPS kwa ${order.orderNumber} umesimamishwa.`
+          : `Live GPS sharing stopped for ${order.orderNumber}.`
+      );
+      return;
+    }
+
+    stopGpsSharing();
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatusMsg(
+        lang === 'sw'
+          ? 'Kifaa hiki hakina huduma ya GPS.'
+          : 'Geolocation is not supported on this device.'
+      );
+      return;
+    }
+
+    lastPushMsRef.current = 0;
+    setSharingOrderId(order.id);
+    setTrackingOrderId(order.id);
+    setGpsStatusMsg(
+      lang === 'sw'
+        ? `Inatafuta GPS Live kwa ${order.orderNumber}...`
+        : `Acquiring Live GPS signal for ${order.orderNumber}...`
+    );
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const now = Date.now();
+        if (lastPushMsRef.current > 0 && now - lastPushMsRef.current < 12000) {
+          return;
+        }
+        lastPushMsRef.current = now;
+        const currentOrder =
+          ordersRef.current.find((o) => o.id === order.id) || order;
+        if (
+          currentOrder.status === 'delivered' ||
+          currentOrder.status === 'cancelled'
+        ) {
+          stopGpsSharing();
+          return;
+        }
+        const existingDel = deliveriesRef.current.find(
+          (d) => d.orderId === order.id && d.status !== 'delivered'
+        );
+        try {
+          await upsertDeliveryLiveLocation({
+            order: currentOrder,
+            existingDelivery: existingDel,
+            driverUid: user.uid,
+            driverName: riderName.trim() || user.fullName || 'OILCOM Rider',
+            driverPhone: riderPhone.trim() || user.phone || '+255 700 000 000',
+            vehiclePlate: vehiclePlate.trim() || 'OIL-EMG-01',
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            etaMinutes,
+            isAdmin: effectiveRole === 'admin',
+          });
+          setGpsStatusMsg(
+            lang === 'sw'
+              ? `LIVE GPS (${currentOrder.orderNumber}): ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`
+              : `LIVE GPS (${currentOrder.orderNumber}): ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`
+          );
+        } catch (err) {
+          setGpsStatusMsg(
+            err instanceof Error ? err.message : 'GPS update failed.'
+          );
+        }
+      },
+      (err) => {
+        setGpsStatusMsg(
+          lang === 'sw'
+            ? `Imeshindwa kupata GPS (${err.message}). Hakikisha ruhusa ya Location imewashwa.`
+            : `GPS error (${err.message}). Please allow Location permission.`
+        );
+        stopGpsSharing();
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+  };
 
   const stationOrders = useMemo(() => {
     if (!activeStation) return [];
@@ -210,6 +339,9 @@ export function PumpAttendantModule({
       }
 
       if (nextStatus === 'delivered') {
+        if (sharingOrderId === order.id) {
+          stopGpsSharing();
+        }
         const existingDel = deliveries.find(
           (d) => d.orderId === order.id && d.status !== 'delivered'
         );
@@ -355,10 +487,20 @@ export function PumpAttendantModule({
         )}
       </div>
 
-      {feedback && (
-        <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{feedback}</span>
+      {(feedback || gpsStatusMsg) && (
+        <div className="space-y-2">
+          {feedback && (
+            <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{feedback}</span>
+            </div>
+          )}
+          {gpsStatusMsg && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 flex items-center gap-2 font-mono-num">
+              <Radio className={`w-4 h-4 shrink-0 ${sharingOrderId ? 'animate-pulse text-[#D92027]' : ''}`} />
+              <span>{gpsStatusMsg}</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -617,59 +759,128 @@ export function PumpAttendantModule({
                       </div>
                     )}
 
-                    {!isDone && (
-                      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-end gap-2 pt-1">
-                        {ord.status === 'pending' && (
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-end gap-2 pt-1">
+                      {ord.status !== 'cancelled' && (
+                        <>
+                          {ord.fulfillmentType === 'delivery' && !isDone && (
+                            <button
+                              type="button"
+                              onClick={() => toggleLiveGpsSharing(ord)}
+                              className={`w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                                sharingOrderId === ord.id
+                                  ? 'bg-[#D92027] text-white'
+                                  : 'border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 text-[#D92027] dark:text-red-300'
+                              }`}
+                            >
+                              <Radio className={`w-3.5 h-3.5 ${sharingOrderId === ord.id ? 'animate-pulse' : ''}`} />
+                              <span>
+                                {sharingOrderId === ord.id
+                                  ? lang === 'sw'
+                                    ? 'Zima GPS Live'
+                                    : 'Stop Live GPS'
+                                  : lang === 'sw'
+                                    ? 'Shiriki GPS Live'
+                                    : 'Share Live GPS'}
+                              </span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            disabled={busyId === ord.id}
-                            onClick={() => handleOrderTransition(ord, 'confirmed')}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            onClick={() =>
+                              setTrackingOrderId(
+                                trackingOrderId === ord.id ? null : ord.id
+                              )
+                            }
+                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3 py-2 rounded-xl border border-[#0B2A6F]/25 dark:border-blue-900 bg-neutral-50 dark:bg-blue-950/40 text-xs font-semibold text-[#0B2A6F] dark:text-[#F5B800] flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            {lang === 'sw' ? 'Pokea & Thibitisha' : 'Claim & Confirm'}
+                            <MapPin className="w-3.5 h-3.5" />
+                            <span>
+                              {trackingOrderId === ord.id
+                                ? lang === 'sw'
+                                  ? 'Funga Ramani'
+                                  : 'Hide Map'
+                                : lang === 'sw'
+                                  ? 'Ramani Live'
+                                  : 'Live Map'}
+                            </span>
                           </button>
-                        )}
-                        {ord.status === 'confirmed' && (
+
                           <button
                             type="button"
-                            disabled={busyId === ord.id}
-                            onClick={() => handleOrderTransition(ord, 'processing')}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            onClick={() => setReceiptOrder(ord)}
+                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-900 text-xs font-semibold text-neutral-700 dark:text-neutral-200 flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            {lang === 'sw'
-                              ? 'Andaa Mafuta Kwenye Pampu'
-                              : 'Prepare Fuel at Pump'}
+                            <FileText className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800]" />
+                            <span>{lang === 'sw' ? 'Risiti' : 'Receipt'}</span>
                           </button>
-                        )}
-                        {(ord.status === 'confirmed' || ord.status === 'processing') && (
-                          <button
-                            type="button"
-                            disabled={busyId === ord.id}
-                            onClick={() => handleOrderTransition(ord, 'dispatched')}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#F5B800] text-[#071A4A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
-                          >
-                            {ord.fulfillmentType === 'delivery'
-                              ? lang === 'sw'
-                                ? 'Tuma Dereva wa Dharura'
-                                : 'Dispatch Delivery'
-                              : lang === 'sw'
-                                ? 'Tayari Kwenye Pampu'
-                                : 'Ready at Pump'}
-                          </button>
-                        )}
-                        {ord.status === 'dispatched' && (
-                          <button
-                            type="button"
-                            disabled={busyId === ord.id}
-                            onClick={() => handleOrderTransition(ord, 'delivered')}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                          >
-                            {lang === 'sw'
-                              ? 'Kamilisha & Lipa'
-                              : 'Complete & Mark Paid'}
-                          </button>
-                        )}
-                      </div>
+                        </>
+                      )}
+
+                      {!isDone && (
+                        <>
+                          {ord.status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={busyId === ord.id}
+                              onClick={() => handleOrderTransition(ord, 'confirmed')}
+                              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {lang === 'sw' ? 'Pokea & Thibitisha' : 'Claim & Confirm'}
+                            </button>
+                          )}
+                          {ord.status === 'confirmed' && (
+                            <button
+                              type="button"
+                              disabled={busyId === ord.id}
+                              onClick={() => handleOrderTransition(ord, 'processing')}
+                              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {lang === 'sw'
+                                ? 'Andaa Mafuta Kwenye Pampu'
+                                : 'Prepare Fuel at Pump'}
+                            </button>
+                          )}
+                          {(ord.status === 'confirmed' || ord.status === 'processing') && (
+                            <button
+                              type="button"
+                              disabled={busyId === ord.id}
+                              onClick={() => handleOrderTransition(ord, 'dispatched')}
+                              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#F5B800] text-[#071A4A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                            >
+                              {ord.fulfillmentType === 'delivery'
+                                ? lang === 'sw'
+                                  ? 'Tuma Dereva wa Dharura'
+                                  : 'Dispatch Delivery'
+                                : lang === 'sw'
+                                  ? 'Tayari Kwenye Pampu'
+                                  : 'Ready at Pump'}
+                            </button>
+                          )}
+                          {ord.status === 'dispatched' && (
+                            <button
+                              type="button"
+                              disabled={busyId === ord.id}
+                              onClick={() => handleOrderTransition(ord, 'delivered')}
+                              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {lang === 'sw'
+                                ? 'Kamilisha & Lipa'
+                                : 'Complete & Mark Paid'}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {trackingOrderId === ord.id && ord.status !== 'cancelled' && (
+                      <OrderTrackingMap
+                        lang={lang}
+                        order={ord}
+                        delivery={deliveries.find((d) => d.orderId === ord.id)}
+                        stations={stations}
+                        googleMapsApiKey={googleMapsApiKey}
+                      />
                     )}
                   </div>
                 );
@@ -727,21 +938,31 @@ export function PumpAttendantModule({
                 {matchedVoucherOrder.paymentMethod.toUpperCase()} ·{' '}
                 {matchedVoucherOrder.paymentStatus}
               </p>
-              {matchedVoucherOrder.status !== 'delivered' &&
-                matchedVoucherOrder.status !== 'cancelled' && (
-                  <button
-                    type="button"
-                    disabled={busyId === matchedVoucherOrder.id}
-                    onClick={() =>
-                      handleOrderTransition(matchedVoucherOrder, 'delivered')
-                    }
-                    className="w-full py-2.5 rounded-xl bg-[#F5B800] text-[#071A4A] font-bold text-xs cursor-pointer disabled:opacity-50"
-                  >
-                    {lang === 'sw'
-                      ? 'Thibitisha Ujazaji & Kamilisha Oda'
-                      : 'Confirm Fuel Dispensed & Complete'}
-                  </button>
-                )}
+              <div className="flex flex-wrap gap-2">
+                {matchedVoucherOrder.status !== 'delivered' &&
+                  matchedVoucherOrder.status !== 'cancelled' && (
+                    <button
+                      type="button"
+                      disabled={busyId === matchedVoucherOrder.id}
+                      onClick={() =>
+                        handleOrderTransition(matchedVoucherOrder, 'delivered')
+                      }
+                      className="flex-1 py-2.5 rounded-xl bg-[#F5B800] text-[#071A4A] font-bold text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {lang === 'sw'
+                        ? 'Thibitisha Ujazaji & Kamilisha Oda'
+                        : 'Confirm Fuel Dispensed & Complete'}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setReceiptOrder(matchedVoucherOrder)}
+                  className="px-4 py-2.5 rounded-xl bg-[#0B2A6F] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#F5B800]" />
+                  <span>{lang === 'sw' ? 'Risiti' : 'Receipt'}</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -828,6 +1049,18 @@ export function PumpAttendantModule({
           />
         </form>
       )}
+
+      <ReceiptPreviewModal
+        lang={lang}
+        order={receiptOrder}
+        stations={stations}
+        delivery={
+          receiptOrder
+            ? deliveries.find((d) => d.orderId === receiptOrder.id)
+            : undefined
+        }
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }

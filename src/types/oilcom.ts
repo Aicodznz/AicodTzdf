@@ -306,7 +306,10 @@ export interface DeliveryRecord {
   vehiclePlate?: string;
   status: 'assigned' | 'en_route' | 'arrived' | 'delivered';
   etaMinutes?: number;
+  driverLat?: number;
+  driverLng?: number;
   createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface AppNotification {

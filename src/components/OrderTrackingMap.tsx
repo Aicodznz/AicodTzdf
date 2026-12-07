@@ -21,8 +21,10 @@ import {
   Clock,
   Loader2,
   MapPin,
+  Navigation,
   Pause,
   Play,
+  Radio,
   Store,
   Truck,
 } from 'lucide-react';
@@ -48,6 +50,22 @@ const GOOGLE_MAP_LIBRARIES = ['maps3d', 'marker'];
 interface MapPolyline {
   setMap: (map: GoogleMapInstance) => void;
   setOptions: (options: Record<string, unknown>) => void;
+}
+
+function haversineKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 function detectWebGL2Support(): boolean {
@@ -112,10 +130,24 @@ function TrackingWorkspace({
     };
 
   const origin = { lat: station.lat, lng: station.lng };
+  const hasOrderGps =
+    typeof order.gpsLat === 'number' &&
+    typeof order.gpsLng === 'number' &&
+    Number.isFinite(order.gpsLat) &&
+    Number.isFinite(order.gpsLng);
+
+  const hasLiveDriverGps =
+    typeof delivery?.driverLat === 'number' &&
+    typeof delivery?.driverLng === 'number' &&
+    Number.isFinite(delivery.driverLat) &&
+    Number.isFinite(delivery.driverLng);
+
   const [destCoords, setDestCoords] = useState<{ lat: number; lng: number }>(
     order.fulfillmentType === 'pickup'
       ? origin
-      : { lat: origin.lat + 0.019, lng: origin.lng + 0.014 }
+      : hasOrderGps
+        ? { lat: order.gpsLat!, lng: order.gpsLng! }
+        : { lat: origin.lat + 0.019, lng: origin.lng + 0.014 }
   );
   const [routePathCoords, setRoutePathCoords] = useState<
     { lat: number; lng: number }[]
@@ -142,7 +174,8 @@ function TrackingWorkspace({
   const isArrived =
     order.status === 'delivered' || delivery?.status === 'arrived';
   const showDriver =
-    order.fulfillmentType !== 'pickup' && (isEnRoute || isArrived);
+    order.fulfillmentType !== 'pickup' &&
+    (isEnRoute || isArrived || hasLiveDriverGps);
 
   const [animProgress, setAnimProgress] = useState(0.35);
   const [animPaused, setAnimPaused] = useState(false);
@@ -156,9 +189,16 @@ function TrackingWorkspace({
     };
   }, []);
 
-  // Animate driver smoothly along computed route while en_route/dispatched
+  // Animate driver smoothly only when live GPS coordinates aren't streaming
   useEffect(() => {
-    if (!isEnRoute || animPaused || order.fulfillmentType === 'pickup') return;
+    if (
+      hasLiveDriverGps ||
+      !isEnRoute ||
+      animPaused ||
+      order.fulfillmentType === 'pickup'
+    ) {
+      return;
+    }
     const timer = window.setInterval(() => {
       setAnimProgress((prev) => {
         const next = prev + 0.035;
@@ -166,11 +206,14 @@ function TrackingWorkspace({
       });
     }, 900);
     return () => window.clearInterval(timer);
-  }, [isEnRoute, animPaused, order.fulfillmentType]);
+  }, [hasLiveDriverGps, isEnRoute, animPaused, order.fulfillmentType]);
 
   const driverCoords = useMemo(() => {
     if (!showDriver) return null;
     if (isArrived) return destCoords;
+    if (hasLiveDriverGps) {
+      return { lat: delivery!.driverLat!, lng: delivery!.driverLng! };
+    }
     const pts =
       routePathCoords.length >= 2
         ? routePathCoords
@@ -180,7 +223,40 @@ function TrackingWorkspace({
       Math.max(0, Math.floor(pts.length * animProgress))
     );
     return pts[idx];
-  }, [showDriver, isArrived, destCoords, routePathCoords, origin, animProgress]);
+  }, [
+    showDriver,
+    isArrived,
+    hasLiveDriverGps,
+    delivery,
+    destCoords,
+    routePathCoords,
+    origin,
+    animProgress,
+  ]);
+
+  const liveDistanceMetrics = useMemo(() => {
+    const totalKm = Math.max(0.2, haversineKm(origin, destCoords));
+    if (driverCoords) {
+      const remainingKm = haversineKm(driverCoords, destCoords);
+      const pct = Math.min(
+        98,
+        Math.max(5, Math.round((1 - Math.min(totalKm, remainingKm) / totalKm) * 100))
+      );
+      const estEta = Math.max(2, Math.round((remainingKm / 28) * 60));
+      return {
+        remainingKm: remainingKm.toFixed(1),
+        totalKm: totalKm.toFixed(1),
+        estEta,
+        progressPct: pct,
+      };
+    }
+    return {
+      remainingKm: totalKm.toFixed(1),
+      totalKm: totalKm.toFixed(1),
+      estEta: Math.max(4, Math.round((totalKm / 28) * 60)),
+      progressPct: Math.round(animProgress * 100),
+    };
+  }, [origin, destCoords, driverCoords, animProgress]);
 
   const routePath3D = useMemo(
     () =>
@@ -195,43 +271,50 @@ function TrackingWorkspace({
   useEffect(() => {
     let active = true;
     async function resolveDestAndRoute() {
-      if (!placesLib || !routesLib || !mapInstance) return;
+      if (!routesLib || !mapInstance) return;
       setLoading(true);
       setApproxDest(false);
 
       let target = origin;
       if (order.fulfillmentType !== 'pickup') {
-        try {
-          const cleanAddress = order.deliveryAddress
-            .replace(/^[^:]+:\s*/, '')
-            .trim();
-          const res = (await placesLib.Place.searchByText({
-            textQuery: `${cleanAddress}, Tanzania`,
-            fields: ['location'],
-            locationBias: origin,
-            maxResultCount: 1,
-            language: lang,
-            region: 'tz',
-          })) as {
-            places?: {
-              location?: { lat: () => number; lng: () => number } | null;
-            }[];
-          };
-          const loc = res?.places?.[0]?.location;
-          if (loc) {
-            target = { lat: loc.lat(), lng: loc.lng() };
-          } else {
+        if (hasOrderGps) {
+          target = { lat: order.gpsLat!, lng: order.gpsLng! };
+        } else if (placesLib) {
+          try {
+            const cleanAddress = order.deliveryAddress
+              .replace(/^[^:]+:\s*/, '')
+              .trim();
+            const res = (await placesLib.Place.searchByText({
+              textQuery: `${cleanAddress}, Tanzania`,
+              fields: ['location'],
+              locationBias: origin,
+              maxResultCount: 1,
+              language: lang,
+              region: 'tz',
+            })) as {
+              places?: {
+                location?: { lat: () => number; lng: () => number } | null;
+              }[];
+            };
+            const loc = res?.places?.[0]?.location;
+            if (loc) {
+              target = { lat: loc.lat(), lng: loc.lng() };
+            } else {
+              target = { lat: origin.lat + 0.019, lng: origin.lng + 0.014 };
+              setApproxDest(true);
+            }
+          } catch (err) {
+            const msg = String(err || '');
+            if (
+              msg.includes('RESOURCE_EXHAUSTED') ||
+              msg.includes('OVER_QUERY_LIMIT')
+            ) {
+              window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+            }
             target = { lat: origin.lat + 0.019, lng: origin.lng + 0.014 };
             setApproxDest(true);
           }
-        } catch (err) {
-          const msg = String(err || '');
-          if (
-            msg.includes('RESOURCE_EXHAUSTED') ||
-            msg.includes('OVER_QUERY_LIMIT')
-          ) {
-            window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-          }
+        } else {
           target = { lat: origin.lat + 0.019, lng: origin.lng + 0.014 };
           setApproxDest(true);
         }
@@ -314,7 +397,10 @@ function TrackingWorkspace({
           setMap3dCamera((prev) => ({
             ...prev,
             center: { lat: mid.lat, lng: mid.lng, altitude: 60 },
-            range: Math.max(1600, Math.min(6500, (primaryRoute.distanceMeters || 2000) * 1.4)),
+            range: Math.max(
+              1600,
+              Math.min(6500, (primaryRoute.distanceMeters || 2000) * 1.4)
+            ),
           }));
 
           const distKm = ((primaryRoute.distanceMeters || 0) / 1000).toFixed(1);
@@ -357,6 +443,9 @@ function TrackingWorkspace({
     mapInstance,
     order.deliveryAddress,
     order.fulfillmentType,
+    order.gpsLat,
+    order.gpsLng,
+    hasOrderGps,
     lang,
     origin.lat,
     origin.lng,
@@ -382,6 +471,20 @@ function TrackingWorkspace({
   };
 
   const isNative3D = viewMode === '3d' && supportsWebGL2;
+  const shownDistanceKm = hasLiveDriverGps
+    ? liveDistanceMetrics.remainingKm
+    : routeMeta?.distanceKm || liveDistanceMetrics.totalKm;
+  const shownEtaMin = hasLiveDriverGps
+    ? liveDistanceMetrics.estEta
+    : isEnRoute
+      ? Math.max(
+          2,
+          Math.round(
+            (delivery?.etaMinutes || routeMeta?.etaMin || liveDistanceMetrics.estEta) *
+              (1 - Math.min(0.92, animProgress))
+          )
+        )
+      : delivery?.etaMinutes || routeMeta?.etaMin || liveDistanceMetrics.estEta;
 
   return (
     <div className="rounded-xl overflow-hidden border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022]">
@@ -507,7 +610,7 @@ function TrackingWorkspace({
               </AdvancedMarker>
             )}
 
-            {/* Active Animated Rider / Driver Marker */}
+            {/* Active Rider / Driver Marker (Live GPS or Route Simulation) */}
             {driverCoords && (
               <AdvancedMarker
                 position={driverCoords}
@@ -536,22 +639,30 @@ function TrackingWorkspace({
             {viewMode === '3d' ? '2D' : '3D'}
           </button>
 
-          {isEnRoute && order.fulfillmentType !== 'pickup' && (
-            <button
-              type="button"
-              onClick={() => setAnimPaused((p) => !p)}
-              className="px-2.5 py-1.5 rounded-lg bg-[#0B2A6F]/95 text-[#F5B800] text-[11px] font-bold shadow-sm flex items-center gap-1 cursor-pointer"
-            >
-              {animPaused ? (
-                <Play className="w-3 h-3" />
-              ) : (
-                <Pause className="w-3 h-3" />
-              )}
-              <span>
-                {lang === 'sw' ? 'Dereva Live' : 'Live Driver'}{' '}
-                {Math.round(animProgress * 100)}%
-              </span>
-            </button>
+          {hasLiveDriverGps ? (
+            <span className="px-2.5 py-1.5 rounded-lg bg-[#D92027] text-white text-[11px] font-extrabold shadow-sm inline-flex items-center gap-1.5">
+              <Radio className="w-3 h-3 animate-pulse" />
+              <span>LIVE GPS</span>
+            </span>
+          ) : (
+            isEnRoute &&
+            order.fulfillmentType !== 'pickup' && (
+              <button
+                type="button"
+                onClick={() => setAnimPaused((p) => !p)}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0B2A6F]/95 text-[#F5B800] text-[11px] font-bold shadow-sm flex items-center gap-1 cursor-pointer"
+              >
+                {animPaused ? (
+                  <Play className="w-3 h-3" />
+                ) : (
+                  <Pause className="w-3 h-3" />
+                )}
+                <span>
+                  {lang === 'sw' ? 'Dereva Live' : 'Live Driver'}{' '}
+                  {Math.round(animProgress * 100)}%
+                </span>
+              </button>
+            )
           )}
         </div>
 
@@ -575,41 +686,33 @@ function TrackingWorkspace({
               <MapPin className="w-4 h-4 text-[#F5B800] shrink-0" />
               <span className="text-neutral-600 dark:text-neutral-300 truncate">
                 {order.deliveryAddress}
-                {approxDest
-                  ? lang === 'sw'
-                    ? ' (makadirio)'
-                    : ' (approx.)'
-                  : ''}
+                {hasOrderGps
+                  ? ` (${order.gpsLat!.toFixed(4)}, ${order.gpsLng!.toFixed(4)})`
+                  : approxDest
+                    ? lang === 'sw'
+                      ? ' (makadirio)'
+                      : ' (approx.)'
+                    : ''}
               </span>
             </>
           )}
         </div>
 
-        {routeMeta && (
-          <div className="flex items-center gap-2 font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] shrink-0">
-            <Clock className="w-3.5 h-3.5" />
-            <span>
-              {routeMeta.distanceKm} km · ~
-              {isEnRoute
-                ? Math.max(
-                    2,
-                    Math.round(
-                      (delivery?.etaMinutes || routeMeta.etaMin) *
-                        (1 - Math.min(0.92, animProgress))
-                    )
-                  )
-                : delivery?.etaMinutes || routeMeta.etaMin}{' '}
-              {lang === 'sw' ? 'dakika' : 'min'}
-            </span>
-          </div>
-        )}
+        <div className="flex items-center gap-2 font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] shrink-0">
+          <Clock className="w-3.5 h-3.5" />
+          <span>
+            {shownDistanceKm} km · ~{shownEtaMin}{' '}
+            {lang === 'sw' ? 'dakika' : 'min'}
+          </span>
+        </div>
       </div>
-      {isEnRoute && order.fulfillmentType !== 'pickup' && (
+
+      {(isEnRoute || hasLiveDriverGps) && order.fulfillmentType !== 'pickup' && (
         <div className="px-3 pb-2.5">
           <div className="h-1.5 w-full rounded-full bg-neutral-200 dark:bg-blue-950 overflow-hidden">
             <div
               className="h-full bg-[#D92027] transition-all duration-700"
-              style={{ width: `${Math.round(animProgress * 100)}%` }}
+              style={{ width: `${liveDistanceMetrics.progressPct}%` }}
             />
           </div>
         </div>
@@ -626,11 +729,55 @@ export function OrderTrackingMap({
   googleMapsApiKey,
 }: OrderTrackingMapProps) {
   if (!googleMapsApiKey) {
+    const station =
+      stations.find((s) => s.id === order.stationId) || stations[0];
+    const hasOrderGps =
+      typeof order.gpsLat === 'number' && typeof order.gpsLng === 'number';
+    const hasDriverGps =
+      typeof delivery?.driverLat === 'number' &&
+      typeof delivery?.driverLng === 'number';
+    const distKm =
+      station && hasOrderGps
+        ? haversineKm(
+            hasDriverGps
+              ? { lat: delivery!.driverLat!, lng: delivery!.driverLng! }
+              : { lat: station.lat, lng: station.lng },
+            { lat: order.gpsLat!, lng: order.gpsLng! }
+          ).toFixed(1)
+        : null;
+
     return (
-      <div className="p-4 rounded-xl bg-neutral-50 dark:bg-blue-950/30 border border-neutral-200 dark:border-blue-950 text-xs text-neutral-600 dark:text-neutral-300">
-        {lang === 'sw'
-          ? `Uwasilishaji kwenda: ${order.deliveryAddress}`
-          : `Delivery destination: ${order.deliveryAddress}`}
+      <div className="p-4 rounded-xl bg-neutral-50 dark:bg-blue-950/30 border border-neutral-200 dark:border-blue-950 text-xs text-neutral-700 dark:text-neutral-200 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-[#0B2A6F] dark:text-[#F5B800] flex items-center gap-1.5">
+            <MapPin className="w-4 h-4" />
+            {order.deliveryAddress}
+          </span>
+          {hasDriverGps && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D92027] text-white text-[10px] font-bold">
+              <Radio className="w-3 h-3 animate-pulse" />
+              LIVE GPS
+            </span>
+          )}
+        </div>
+        {hasDriverGps && (
+          <p className="font-mono-num text-[11px] text-neutral-500 dark:text-neutral-300">
+            {delivery?.driverName} ({delivery?.vehiclePlate || 'OILCOM'}):{' '}
+            {delivery!.driverLat!.toFixed(5)}, {delivery!.driverLng!.toFixed(5)}
+            {distKm ? ` · ${distKm} km` : ''}
+          </p>
+        )}
+        {hasOrderGps && (
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${order.gpsLat},${order.gpsLng}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 font-bold text-[#0B2A6F] dark:text-[#F5B800] hover:underline"
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            {lang === 'sw' ? 'Fungua Njia Kwenye Google Maps' : 'Open Route in Google Maps'}
+          </a>
+        )}
       </div>
     );
   }
@@ -655,4 +802,3 @@ export function OrderTrackingMap({
     </APIProvider>
   );
 }
-

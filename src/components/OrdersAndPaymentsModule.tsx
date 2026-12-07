@@ -4,7 +4,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
-  Download,
+  FileText,
   MapPin,
   Phone,
   ShieldAlert,
@@ -16,7 +16,6 @@ import {
   cancelCustomerOrder,
   settleSandboxPaymentInFirestore,
 } from '../lib/firestoreActions';
-import { downloadOrderReceiptPdf } from '../lib/pdfGenerator';
 import type {
   DeliveryRecord,
   GasOrder,
@@ -28,6 +27,7 @@ import type {
 } from '../types/oilcom';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
 import { OrderTrackingMap } from './OrderTrackingMap';
+import { ReceiptPreviewModal } from './ReceiptPreviewModal';
 
 interface OrdersAndPaymentsModuleProps {
   lang: Language;
@@ -71,6 +71,7 @@ export function OrdersAndPaymentsModule({
   const [filter, setFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<GasOrder | null>(null);
   const [feedback, setFeedback] = useState('');
 
   const activeCount = orders.filter(
@@ -321,13 +322,13 @@ export function OrdersAndPaymentsModule({
 
                   <button
                     type="button"
-                    onClick={() => downloadOrderReceiptPdf(order, lang)}
+                    onClick={() => setReceiptOrder(order)}
                     className={`${
                       order.status === 'cancelled' ? 'col-span-2 sm:col-span-1' : ''
                     } min-h-[42px] sm:min-h-0 w-full sm:w-auto px-3 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
                   >
-                    <Download className="w-3.5 h-3.5 text-[#F5B800] shrink-0" />
-                    <span>{lang === 'sw' ? 'Risiti (PDF)' : 'Receipt PDF'}</span>
+                    <FileText className="w-3.5 h-3.5 text-[#F5B800] shrink-0" />
+                    <span>{lang === 'sw' ? 'Risiti' : 'Receipt'}</span>
                   </button>
 
                   {canCancel && (
@@ -501,6 +502,18 @@ export function OrdersAndPaymentsModule({
           </>
         )}
       </div>
+
+      <ReceiptPreviewModal
+        lang={lang}
+        order={receiptOrder}
+        stations={stations}
+        delivery={
+          receiptOrder
+            ? deliveries.find((d) => d.orderId === receiptOrder.id)
+            : undefined
+        }
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }

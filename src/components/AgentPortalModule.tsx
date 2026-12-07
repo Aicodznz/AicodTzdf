@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  FileText,
+  MapPin,
   Package,
   QrCode,
+  Radio,
   Store,
   Truck,
 } from 'lucide-react';
@@ -17,7 +20,11 @@ import {
 import { t } from '../i18n/translations';
 import { verifySignedQr } from '../lib/api';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { createNotification, makeId } from '../lib/firestoreActions';
+import {
+  createNotification,
+  makeId,
+  upsertDeliveryLiveLocation,
+} from '../lib/firestoreActions';
 import type {
   AgentInventoryItem,
   AgentProfile,
@@ -33,7 +40,9 @@ import type {
   UserRole,
 } from '../types/oilcom';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
+import { OrderTrackingMap } from './OrderTrackingMap';
 import { QrCameraScannerModal } from './QrCameraScannerModal';
+import { ReceiptPreviewModal } from './ReceiptPreviewModal';
 
 interface AgentPortalModuleProps {
   lang: Language;
@@ -47,6 +56,7 @@ interface AgentPortalModuleProps {
   stations: Station[];
   products: Product[];
   settings: SystemSettings;
+  googleMapsApiKey?: string;
 }
 
 export function AgentPortalModule({
@@ -58,8 +68,10 @@ export function AgentPortalModule({
   deliveries,
   inventory,
   movements,
+  stations,
   products,
   settings,
+  googleMapsApiKey = '',
 }: AgentPortalModuleProps) {
   const [tab, setTab] = useState<'orders' | 'stock' | 'qr'>('orders');
   const [etaMinutes, setEtaMinutes] = useState(25);
@@ -73,6 +85,123 @@ export function AgentPortalModule({
   const [vehiclePlate, setVehiclePlate] = useState('T 452 DKM');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<GasOrder | null>(null);
+  const [sharingOrderId, setSharingOrderId] = useState<string | null>(null);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+  const watchIdRef = useRef<number | null>(null);
+  const lastPushMsRef = useRef<number>(0);
+  const deliveriesRef = useRef(deliveries);
+  deliveriesRef.current = deliveries;
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+
+  const stopGpsSharing = () => {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.geolocation &&
+      watchIdRef.current !== null
+    ) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = null;
+    setSharingOrderId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation &&
+        watchIdRef.current !== null
+      ) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  const toggleLiveGpsSharing = (order: GasOrder) => {
+    if (sharingOrderId === order.id) {
+      stopGpsSharing();
+      setGpsStatusMsg(
+        lang === 'sw'
+          ? `Utangazaji wa GPS kwa ${order.orderNumber} umesimamishwa.`
+          : `Live GPS stopped for ${order.orderNumber}.`
+      );
+      return;
+    }
+
+    stopGpsSharing();
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatusMsg(
+        lang === 'sw'
+          ? 'Kifaa hiki hakina huduma ya GPS.'
+          : 'Geolocation is not supported on this device.'
+      );
+      return;
+    }
+
+    lastPushMsRef.current = 0;
+    setSharingOrderId(order.id);
+    setTrackingOrderId(order.id);
+    setGpsStatusMsg(
+      lang === 'sw'
+        ? `Inatafuta GPS Live kwa ${order.orderNumber}...`
+        : `Acquiring Live GPS signal for ${order.orderNumber}...`
+    );
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const now = Date.now();
+        if (lastPushMsRef.current > 0 && now - lastPushMsRef.current < 12000) {
+          return;
+        }
+        lastPushMsRef.current = now;
+        const currentOrder =
+          ordersRef.current.find((o) => o.id === order.id) || order;
+        if (
+          currentOrder.status === 'delivered' ||
+          currentOrder.status === 'cancelled'
+        ) {
+          stopGpsSharing();
+          return;
+        }
+        const existingDel = deliveriesRef.current.find(
+          (d) => d.orderId === order.id && d.status !== 'delivered'
+        );
+        try {
+          await upsertDeliveryLiveLocation({
+            order: currentOrder,
+            existingDelivery: existingDel,
+            driverUid: user.uid,
+            driverName: driverName.trim() || user.fullName || 'OILCOM Rider',
+            driverPhone: user.phone || '+255 700 000 000',
+            vehiclePlate: vehiclePlate.trim() || 'OILCOM-01',
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            etaMinutes,
+            isAdmin: effectiveRole === 'admin',
+          });
+          setGpsStatusMsg(
+            `LIVE GPS (${currentOrder.orderNumber}): ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`
+          );
+        } catch (err) {
+          setGpsStatusMsg(
+            err instanceof Error ? err.message : 'GPS update failed.'
+          );
+        }
+      },
+      (err) => {
+        setGpsStatusMsg(
+          lang === 'sw'
+            ? `Imeshindwa kupata GPS (${err.message}).`
+            : `GPS error (${err.message}).`
+        );
+        stopGpsSharing();
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+  };
 
   const gasProducts = products.filter((p) => p.roleScope === 'gas' || p.roleScope === 'all');
 
@@ -103,6 +232,9 @@ export function AgentPortalModule({
       }
 
       if (nextStatus === 'delivered') {
+        if (sharingOrderId === order.id) {
+          stopGpsSharing();
+        }
         const existingDel = deliveries.find(
           (d) => d.orderId === order.id && d.status !== 'delivered'
         );
@@ -364,6 +496,13 @@ export function AgentPortalModule({
             </div>
           </div>
 
+          {gpsStatusMsg && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 flex items-center gap-2 font-mono-num">
+              <Radio className={`w-4 h-4 shrink-0 ${sharingOrderId ? 'animate-pulse text-[#D92027]' : ''}`} />
+              <span>{gpsStatusMsg}</span>
+            </div>
+          )}
+
           {orders.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-8 sm:p-10 text-center text-sm text-neutral-500">
               {t(lang, 'noResults')}
@@ -373,71 +512,139 @@ export function AgentPortalModule({
               {orders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
+                  className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 space-y-3"
                 >
-                  <div className="min-w-0">
-                    <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
-                      {ord.orderNumber} · {ord.status.toUpperCase()}
-                    </p>
-                    <p className="font-semibold text-sm text-neutral-900 dark:text-white mt-0.5 truncate">
-                      {ord.customerName} — {ord.itemsSummary}
-                    </p>
-                    <p className="text-xs text-neutral-500 truncate">
-                      {ord.deliveryAddress} · {formatTzs(ord.totalTzs)}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2 w-full sm:w-auto shrink-0">
-                    {ord.status === 'pending' && (
-                      <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                    <div className="min-w-0">
+                      <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                        {ord.orderNumber} · {ord.status.toUpperCase()}
+                      </p>
+                      <p className="font-semibold text-sm text-neutral-900 dark:text-white mt-0.5 truncate">
+                        {ord.customerName} — {ord.itemsSummary}
+                      </p>
+                      <p className="text-xs text-neutral-500 truncate">
+                        {ord.deliveryAddress} · {formatTzs(ord.totalTzs)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 w-full sm:w-auto shrink-0">
+                      {ord.status !== 'cancelled' && (
+                        <>
+                          {ord.fulfillmentType === 'delivery' &&
+                            ord.status !== 'delivered' && (
+                              <button
+                                type="button"
+                                onClick={() => toggleLiveGpsSharing(ord)}
+                                className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                                  sharingOrderId === ord.id
+                                    ? 'bg-[#D92027] text-white'
+                                    : 'border border-red-200 dark:border-red-900 text-[#D92027] dark:text-red-300'
+                                }`}
+                              >
+                                <Radio className={`w-3.5 h-3.5 ${sharingOrderId === ord.id ? 'animate-pulse' : ''}`} />
+                                <span>
+                                  {sharingOrderId === ord.id
+                                    ? lang === 'sw'
+                                      ? 'Zima GPS'
+                                      : 'Stop GPS'
+                                    : lang === 'sw'
+                                      ? 'GPS Live'
+                                      : 'Live GPS'}
+                                </span>
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTrackingOrderId(
+                                trackingOrderId === ord.id ? null : ord.id
+                              )
+                            }
+                            className="px-3 py-2 sm:py-1.5 rounded-lg border border-[#0B2A6F]/25 dark:border-blue-900 text-xs font-semibold text-[#0B2A6F] dark:text-[#F5B800] flex items-center gap-1 cursor-pointer"
+                          >
+                            <MapPin className="w-3.5 h-3.5" />
+                            <span>
+                              {trackingOrderId === ord.id
+                                ? lang === 'sw'
+                                  ? 'Funga Ramani'
+                                  : 'Hide Map'
+                                : lang === 'sw'
+                                  ? 'Ramani'
+                                  : 'Map'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReceiptOrder(ord)}
+                            className="px-3 py-2 sm:py-1.5 rounded-lg border border-neutral-200 dark:border-blue-900 text-xs font-semibold text-neutral-700 dark:text-neutral-200 flex items-center gap-1 cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800]" />
+                            <span>{lang === 'sw' ? 'Risiti' : 'Receipt'}</span>
+                          </button>
+                        </>
+                      )}
+
+                      {ord.status === 'pending' && (
+                        <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleOrderStatus(ord, 'confirmed')}
+                            className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold text-center cursor-pointer"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleOrderStatus(ord, 'cancelled')}
+                            className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold text-center cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                      {ord.status === 'confirmed' && (
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => handleOrderStatus(ord, 'confirmed')}
+                          onClick={() => handleOrderStatus(ord, 'processing')}
+                          className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-[#0B2A6F] text-white text-xs font-semibold text-center cursor-pointer"
+                        >
+                          Prepare Stock
+                        </button>
+                      )}
+                      {ord.status === 'processing' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleOrderStatus(ord, 'dispatched')}
+                          className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] text-xs font-bold text-center cursor-pointer"
+                        >
+                          Dispatch Delivery
+                        </button>
+                      )}
+                      {ord.status === 'dispatched' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleOrderStatus(ord, 'delivered')}
                           className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold text-center cursor-pointer"
                         >
-                          Accept
+                          Mark Delivered
                         </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleOrderStatus(ord, 'cancelled')}
-                          className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold text-center cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    )}
-                    {ord.status === 'confirmed' && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleOrderStatus(ord, 'processing')}
-                        className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-[#0B2A6F] text-white text-xs font-semibold text-center cursor-pointer"
-                      >
-                        Prepare Stock
-                      </button>
-                    )}
-                    {ord.status === 'processing' && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleOrderStatus(ord, 'dispatched')}
-                        className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] text-xs font-bold text-center cursor-pointer"
-                      >
-                        Dispatch Delivery
-                      </button>
-                    )}
-                    {ord.status === 'dispatched' && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleOrderStatus(ord, 'delivered')}
-                        className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold text-center cursor-pointer"
-                      >
-                        Mark Delivered
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
+
+                  {trackingOrderId === ord.id && ord.status !== 'cancelled' && (
+                    <OrderTrackingMap
+                      lang={lang}
+                      order={ord}
+                      delivery={deliveries.find((d) => d.orderId === ord.id)}
+                      stations={stations}
+                      googleMapsApiKey={googleMapsApiKey}
+                    />
+                  )}
                 </div>
               ))}
             </div>
@@ -605,6 +812,18 @@ export function AgentPortalModule({
           />
         </form>
       )}
+
+      <ReceiptPreviewModal
+        lang={lang}
+        order={receiptOrder}
+        stations={stations}
+        delivery={
+          receiptOrder
+            ? deliveries.find((d) => d.orderId === receiptOrder.id)
+            : undefined
+        }
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }

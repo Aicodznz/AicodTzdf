@@ -415,6 +415,8 @@
         "vehiclePlate": { "type": "string", "maxLength": 24 },
         "status": { "type": "string", "enum": ["assigned", "en_route", "arrived", "delivered"] },
         "etaMinutes": { "type": "number" },
+        "driverLat": { "type": "number" },
+        "driverLng": { "type": "number" },
         "createdAt": { "type": "object" },
         "updatedAt": { "type": "object" }
       },

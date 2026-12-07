@@ -51,6 +51,7 @@ interface ProfileAndSupportModuleProps {
   addresses: CustomerAddress[];
   notifications: AppNotification[];
   googleMapsApiKey: string;
+  onSignOut?: () => void | Promise<void>;
 }
 
 export function ProfileAndSupportModule({
@@ -65,6 +66,7 @@ export function ProfileAndSupportModule({
   addresses,
   notifications,
   googleMapsApiKey,
+  onSignOut,
 }: ProfileAndSupportModuleProps) {
   const [section, setSection] = useState<
     'info' | 'addresses' | 'notifications' | 'help' | 'legal'
@@ -172,7 +174,7 @@ export function ProfileAndSupportModule({
 
         <button
           type="button"
-          onClick={() => signOut(auth)}
+          onClick={() => (onSignOut ? onSignOut() : signOut(auth))}
           className="hidden lg:flex px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold items-center gap-2 cursor-pointer shrink-0"
         >
           <LogOut className="w-4 h-4" />
@@ -290,7 +292,7 @@ export function ProfileAndSupportModule({
 
           <button
             type="button"
-            onClick={() => signOut(auth)}
+            onClick={() => (onSignOut ? onSignOut() : signOut(auth))}
             className="w-full py-3 rounded-2xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />

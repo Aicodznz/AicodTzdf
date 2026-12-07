@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   updateProfile,
@@ -21,6 +24,7 @@ import {
   User,
 } from 'lucide-react';
 import { auth, db, googleProvider } from '../lib/firebase';
+import { writeAuditLog } from '../lib/firestoreActions';
 import { t } from '../i18n/translations';
 import type { Language, ThemeMode } from '../types/oilcom';
 import {
@@ -84,7 +88,17 @@ export function AuthScreen({
     setErrorMsg('');
     setInfoMsg('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+      const cred = await signInWithPopup(auth, googleProvider);
+      void writeAuditLog({
+        action: 'USER_LOGIN',
+        targetCollection: 'users',
+        targetId: cred.user.uid,
+        summary: `Google Sign-In (${rememberMe ? 'persistent' : 'session'})`,
+      }).catch(() => {});
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user') {
@@ -166,8 +180,18 @@ export function AuthScreen({
 
     setBusy(true);
     try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
       if (mode === 'login') {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        void writeAuditLog({
+          action: 'USER_LOGIN',
+          targetCollection: 'users',
+          targetId: cred.user.uid,
+          summary: `Email/Password Sign-In (${rememberMe ? 'persistent' : 'session'})`,
+        }).catch(() => {});
       } else {
         const cred = await createUserWithEmailAndPassword(
           auth,
@@ -184,6 +208,12 @@ export function AuthScreen({
         } catch {
           // ensureUserDocuments may still be creating the doc with updated displayName
         }
+        void writeAuditLog({
+          action: 'USER_REGISTER',
+          targetCollection: 'users',
+          targetId: cred.user.uid,
+          summary: `New customer registration: ${cleanName}`,
+        }).catch(() => {});
       }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';

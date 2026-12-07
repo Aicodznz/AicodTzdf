@@ -15,6 +15,7 @@ import {
   Briefcase,
   Building2,
   ChevronRight,
+  Clock,
   Flame,
   Fuel,
   Gift,
@@ -60,6 +61,7 @@ import { StationsMapModule } from './components/StationsMapModule';
 import { t } from './i18n/translations';
 import { fetchPublicConfig } from './lib/api';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
+import { writeAuditLog } from './lib/firestoreActions';
 import {
   DEFAULT_SYSTEM_SETTINGS,
   DEMO_PRODUCTS,
@@ -185,6 +187,9 @@ export default function App() {
   const [bootstrappedAdmin, setBootstrappedAdmin] = useState(false);
   const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
   const lastAutoRouteKeyRef = useRef<string>('');
+  const [idleWarnSeconds, setIdleWarnSeconds] = useState<number | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+  const signingOutRef = useRef(false);
 
   const [userDoc, setUserDoc] = useState<OilcomUser | null>(null);
   const [customerProfile, setCustomerProfile] = useState<CustomerProfile | null>(null);
@@ -228,6 +233,85 @@ export default function App() {
     const id = window.setTimeout(() => setSplashDone(true), 3200);
     return () => window.clearTimeout(id);
   }, []);
+
+  const handleSignOut = React.useCallback(
+    async (reason: 'manual' | 'timeout' = 'manual') => {
+      if (signingOutRef.current) return;
+      signingOutRef.current = true;
+      setIdleWarnSeconds(null);
+      try {
+        const uid = auth.currentUser?.uid;
+        if (uid) {
+          await Promise.race([
+            writeAuditLog({
+              action: reason === 'timeout' ? 'SESSION_TIMEOUT_LOGOUT' : 'USER_LOGOUT',
+              targetCollection: 'users',
+              targetId: uid,
+              summary:
+                reason === 'timeout'
+                  ? 'Automatic logout after 30 minutes of inactivity'
+                  : 'User signed out manually',
+            }).catch(() => {}),
+            new Promise((resolve) => window.setTimeout(resolve, 1500)),
+          ]);
+        }
+      } finally {
+        try {
+          await auth.signOut();
+        } finally {
+          signingOutRef.current = false;
+        }
+      }
+    },
+    []
+  );
+
+  // Security: Inactivity session monitor (30 min idle timeout, 60s countdown warning)
+  useEffect(() => {
+    if (!fbUser) {
+      setIdleWarnSeconds(null);
+      return;
+    }
+
+    const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+    const WARNING_THRESHOLD_MS = 29 * 60 * 1000;
+    lastActivityRef.current = Date.now();
+
+    const recordActivity = () => {
+      // Only reset automatically while warning banner isn't actively counting down
+      setIdleWarnSeconds((prev) => {
+        if (prev === null) {
+          lastActivityRef.current = Date.now();
+        }
+        return prev;
+      });
+    };
+
+    const events = ['pointerdown', 'keydown', 'touchstart', 'scroll'] as const;
+    events.forEach((ev) =>
+      window.addEventListener(ev, recordActivity, { passive: true })
+    );
+
+    const intervalId = window.setInterval(() => {
+      const elapsed = Date.now() - lastActivityRef.current;
+      if (elapsed >= IDLE_TIMEOUT_MS) {
+        void handleSignOut('timeout');
+      } else if (elapsed >= WARNING_THRESHOLD_MS) {
+        const remainingSec = Math.max(
+          1,
+          Math.ceil((IDLE_TIMEOUT_MS - elapsed) / 1000)
+        );
+        setIdleWarnSeconds(remainingSec);
+      } else {
+        setIdleWarnSeconds((prev) => (prev !== null ? null : prev));
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
+    };
+  }, [fbUser, handleSignOut]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -1593,7 +1677,7 @@ export default function App() {
             </p>
             <button
               type="button"
-              onClick={() => auth.signOut()}
+              onClick={() => void handleSignOut('manual')}
               className="px-5 py-2.5 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold cursor-pointer"
             >
               {t(lang, 'signOut')}
@@ -1863,7 +1947,7 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => auth.signOut()}
+              onClick={() => void handleSignOut('manual')}
               title={t(lang, 'signOut')}
               className={`w-full flex items-center rounded-xl text-xs font-semibold text-red-200/90 hover:text-white hover:bg-red-500/20 transition-colors cursor-pointer ${
                 sidebarCollapsed ? 'justify-center py-2.5' : 'gap-3 px-3 py-2.5'
@@ -1914,6 +1998,19 @@ export default function App() {
                   );
                 })}
               </nav>
+              <div className="p-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    void handleSignOut('manual');
+                  }}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-red-200 hover:text-white hover:bg-red-500/20 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>{t(lang, 'signOut')}</span>
+                </button>
+              </div>
             </aside>
           </div>
         )}
@@ -2365,6 +2462,7 @@ export default function App() {
                   orders={mergedOrders}
                   deliveries={mergedDeliveries}
                   settings={settings}
+                  googleMapsApiKey={googleMapsApiKey}
                 />
               )}
 
@@ -2394,6 +2492,7 @@ export default function App() {
                 stations={stations}
                 products={products}
                 settings={settings}
+                googleMapsApiKey={googleMapsApiKey}
               />
             )}
 
@@ -2404,6 +2503,7 @@ export default function App() {
                 businesses={businesses}
                 agents={allAgentsAdmin.length > 0 ? allAgentsAdmin : approvedDealers}
                 orders={mergedOrders}
+                deliveries={mergedDeliveries}
                 products={products}
                 stations={stations}
                 stationStaff={stationStaff}
@@ -2432,6 +2532,7 @@ export default function App() {
                 addresses={addresses}
                 notifications={notifications}
                 googleMapsApiKey={googleMapsApiKey}
+                onSignOut={() => handleSignOut('manual')}
               />
             )}
           </main>
@@ -2490,6 +2591,53 @@ export default function App() {
           })()}
         </div>
       </div>
+
+      {idleWarnSeconds !== null && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-[#F5B800] flex items-center justify-center shrink-0">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
+                  {lang === 'sw'
+                    ? 'Muda wa Kikao Unakaribia Kuisha'
+                    : 'Session Timeout Warning'}
+                </h3>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1 leading-relaxed">
+                  {lang === 'sw'
+                    ? 'Kwa usalama wa akaunti yako, utatolewa nje baada ya sekunde'
+                    : 'For your account security, you will be signed out in'}{' '}
+                  <span className="font-mono-num font-bold text-[#D92027] dark:text-red-400">
+                    {idleWarnSeconds}s
+                  </span>
+                  .
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleSignOut('manual')}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-900 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer"
+              >
+                {t(lang, 'signOut')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lastActivityRef.current = Date.now();
+                  setIdleWarnSeconds(null);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-bold cursor-pointer"
+              >
+                {lang === 'sw' ? 'Endelea Kuwa Ndani' : 'Stay Signed In'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <OfflineIndicator lang={lang} />
     </div>
