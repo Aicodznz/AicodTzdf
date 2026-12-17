@@ -80,7 +80,103 @@ export function HomeDashboard({
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [slidesModalOpen, setSlidesModalOpen] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
+  const [headlineBeat, setHeadlineBeat] = useState(0);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setHeadlineBeat((prev) => (prev + 1) % 6);
+    }, 3600);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const heroHeadline = useMemo(() => {
+    const items =
+      lang === 'sw'
+        ? [
+            {
+              style: 'rise' as const,
+              line1: 'Nishati Bora,',
+              line2: 'Maisha Bora',
+              sub: 'Mafuta safi, mitungi ya O-GAS nyumbani, na vituo vya kisasa karibu nawe kote Tanzania.',
+            },
+            {
+              style: 'curtain' as const,
+              line1: 'Mafuta Safi,',
+              line2: 'Kila Safari',
+              sub: 'Lipia Petroli au Dizeli kwa vocha za QR za papo hapo na huduma za dharura saa 24.',
+            },
+            {
+              style: 'words' as const,
+              line1: 'O-GAS Safi,',
+              line2: 'Hadi Mlangoni',
+              sub: 'Agiza mitungi ya O-GAS 6kg, 15kg au 38kg na ufuatilie usafirishaji mubashara.',
+            },
+            {
+              style: 'flip' as const,
+              line1: 'Skani QR,',
+              line2: 'Lipa Haraka',
+              sub: 'Skani QR kituoni upokee USSD Push ya M-Pesa, Airtel Money au Mixx by Yas papo hapo.',
+            },
+            {
+              style: 'split' as const,
+              line1: 'Pata Zawadi,',
+              line2: 'Kila Ununuzi',
+              sub: 'Kusanya pointi kila unapojaza mafuta au kununua gesi na ubadilishe kuwa vocha.',
+            },
+            {
+              style: 'zoom' as const,
+              line1: 'Huduma Bora,',
+              line2: 'Kote Tanzania',
+              sub: 'Mtandao mpana wa vituo vya kisasa vya OILCOM na mawakala wa O-GAS karibu nawe.',
+            },
+          ]
+        : [
+            {
+              style: 'rise' as const,
+              line1: 'Better Energy,',
+              line2: 'Better Life',
+              sub: 'Clean automotive fuels, doorstep O-GAS cylinders, and modern service stations across Tanzania.',
+            },
+            {
+              style: 'curtain' as const,
+              line1: 'Clean Fuel,',
+              line2: 'Smart Refills',
+              sub: 'Prepay Petrol or Diesel with instant QR vouchers and 24/7 roadside assistance.',
+            },
+            {
+              style: 'words' as const,
+              line1: 'O-GAS Pure,',
+              line2: 'Delivered Fast',
+              sub: 'Order 6kg, 15kg, or 38kg O-GAS cylinders and track live dispatch to your doorstep.',
+            },
+            {
+              style: 'flip' as const,
+              line1: 'Scan & Pay,',
+              line2: 'Instant USSD',
+              sub: 'Scan station QR to confirm with M-Pesa, Airtel Money & Mixx by Yas in seconds.',
+            },
+            {
+              style: 'split' as const,
+              line1: 'Earn Rewards,',
+              line2: 'Every Litre',
+              sub: 'Collect loyalty points on every fuel or O-GAS purchase and redeem instant vouchers.',
+            },
+            {
+              style: 'zoom' as const,
+              line1: 'Modern Stations,',
+              line2: 'Always Near',
+              sub: 'Find trusted OILCOM forecourts, real-time fuel availability, and turn-by-turn routes.',
+            },
+          ];
+    return items[headlineBeat % items.length];
+  }, [lang, headlineBeat]);
 
   const heroSlides = useMemo(() => {
     const active = [...homepageSlides]
@@ -442,37 +538,108 @@ export function HomeDashboard({
             </div>
           )}
 
-          {/* Editorial Block (Single Clean Brand Eyebrow + Headline + Primary Actions) */}
+          {/* Editorial Block (Single Clean Brand Eyebrow + Animated Headline + Primary Actions) */}
           <div className="max-w-xl space-y-3 my-auto lg:pl-1">
             <div className="space-y-1.5">
-              <p className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.14em] text-[#FFD028]">
-                OILCOM TANZANIA · Energy for a Better Tomorrow
+              <p className="text-[10.5px] sm:text-xs font-extrabold uppercase tracking-[0.1em] sm:tracking-[0.14em] text-[#FFD028] whitespace-nowrap truncate">
+                OILCOM TANZANIA · ENERGY FOR A BETTER TOMORROW
               </p>
-              <div className="h-[2px] w-28 rounded-full bg-gradient-to-r from-[#D92027] via-[#F5B800] to-transparent" />
+              <div className="h-[2px] w-32 rounded-full bg-gradient-to-r from-[#D92027] via-[#F5B800] to-transparent hero-bar-sweep" />
             </div>
 
             <div className="space-y-2">
               <h1
-                className="font-display font-extrabold tracking-tight leading-[1.06] text-white text-balance drop-shadow-[0_4px_14px_rgba(3,14,52,0.45)]"
+                key={`headline-${headlineBeat}-${lang}`}
+                className="font-display font-extrabold tracking-[-0.02em] leading-[1.12] text-white drop-shadow-[0_4px_14px_rgba(3,14,52,0.45)] min-h-[4.35rem] sm:min-h-[5.75rem] lg:min-h-[7rem] flex flex-col justify-center overflow-visible"
                 style={{ fontSize: 'clamp(1.85rem, 3.8vw, 3.25rem)' }}
               >
-                {lang === 'sw' ? (
+                {heroHeadline.style === 'rise' && (
                   <>
-                    Nishati Bora,{' '}
-                    <span className="italic text-[#FFD028]">Maisha Bora</span>
+                    <span className="hero-anim-rise block">{heroHeadline.line1}</span>
+                    <span
+                      className="hero-anim-rise italic hero-gold-shimmer block"
+                      style={{ animationDelay: '90ms' }}
+                    >
+                      {heroHeadline.line2}
+                    </span>
                   </>
-                ) : (
+                )}
+                {heroHeadline.style === 'curtain' && (
                   <>
-                    Better Energy,{' '}
-                    <span className="italic text-[#FFD028]">Better Life</span>
+                    <span className="hero-anim-curtain block">{heroHeadline.line1}</span>
+                    <span
+                      className="hero-anim-curtain italic hero-gold-shimmer block"
+                      style={{ animationDelay: '130ms' }}
+                    >
+                      {heroHeadline.line2}
+                    </span>
+                  </>
+                )}
+                {heroHeadline.style === 'split' && (
+                  <>
+                    <span className="hero-anim-slide-left block">
+                      {heroHeadline.line1}
+                    </span>
+                    <span className="hero-anim-slide-right italic hero-gold-shimmer block">
+                      {heroHeadline.line2}
+                    </span>
+                  </>
+                )}
+                {heroHeadline.style === 'words' && (
+                  <>
+                    <span className="block">
+                      {heroHeadline.line1.split(' ').map((word, wIdx) => (
+                        <span
+                          key={`l1-${wIdx}`}
+                          className="hero-anim-word mr-2.5 last:mr-0"
+                          style={{ animationDelay: `${wIdx * 85}ms` }}
+                        >
+                          {word}
+                        </span>
+                      ))}
+                    </span>
+                    <span className="block">
+                      {heroHeadline.line2.split(' ').map((word, wIdx) => (
+                        <span
+                          key={`l2-${wIdx}`}
+                          className="hero-anim-word italic hero-gold-shimmer mr-1.5 last:mr-0"
+                          style={{ animationDelay: `${(wIdx + 2) * 85}ms` }}
+                        >
+                          {word}
+                        </span>
+                      ))}
+                    </span>
+                  </>
+                )}
+                {heroHeadline.style === 'flip' && (
+                  <>
+                    <span className="hero-anim-flip block">{heroHeadline.line1}</span>
+                    <span
+                      className="hero-anim-flip italic hero-gold-shimmer block"
+                      style={{ animationDelay: '120ms' }}
+                    >
+                      {heroHeadline.line2}
+                    </span>
+                  </>
+                )}
+                {heroHeadline.style === 'zoom' && (
+                  <>
+                    <span className="hero-anim-zoom block">{heroHeadline.line1}</span>
+                    <span
+                      className="hero-anim-zoom italic hero-gold-shimmer block"
+                      style={{ animationDelay: '120ms' }}
+                    >
+                      {heroHeadline.line2}
+                    </span>
                   </>
                 )}
               </h1>
 
-              <p className="text-xs sm:text-[15px] text-blue-50/90 max-w-md leading-relaxed">
-                {lang === 'sw'
-                  ? 'Mafuta safi, mitungi ya O-GAS nyumbani, na vituo vya kisasa karibu nawe kote Tanzania.'
-                  : 'Clean automotive fuels, doorstep O-GAS cylinders, and modern service stations across Tanzania.'}
+              <p
+                key={`sub-${headlineBeat}-${lang}`}
+                className="text-xs sm:text-[15px] text-blue-50/90 max-w-md leading-relaxed min-h-[2.6rem] sm:min-h-[3rem] hero-subtitle-fade"
+              >
+                {heroHeadline.sub}
               </p>
             </div>
 

@@ -162,10 +162,16 @@ function buildTransparentEmblem(src: string): Promise<string> {
             (y < h - 1 && bgMask[p + w] === 1);
 
           if (touchesBg) {
-            const minC = Math.min(data[i], data[i + 1], data[i + 2]);
-            const maxC = Math.max(data[i], data[i + 1], data[i + 2]);
-            if (minC > 135 && maxC - minC <= 26) {
-              const alphaNorm = Math.min(1, Math.max(0.08, (245 - minC) / 110));
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const minC = Math.min(r, g, b);
+            const maxC = Math.max(r, g, b);
+            if (minC > 90 && maxC - minC <= 28) {
+              const alphaNorm = Math.min(1, Math.max(0.06, (238 - minC) / 148));
+              data[i] = Math.max(0, Math.round((r - (1 - alphaNorm) * 255) / alphaNorm));
+              data[i + 1] = Math.max(0, Math.round((g - (1 - alphaNorm) * 255) / alphaNorm));
+              data[i + 2] = Math.max(0, Math.round((b - (1 - alphaNorm) * 255) / alphaNorm));
               data[i + 3] = Math.round(alphaNorm * 255);
             }
           }

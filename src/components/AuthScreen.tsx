@@ -636,12 +636,16 @@ export function AuthScreen({
 
         {/* Main Form Container */}
         <div className="w-full max-w-md mx-auto my-auto py-4 lg:rounded-3xl lg:bg-white/[0.06] lg:backdrop-blur-xl lg:border lg:border-white/15 lg:p-8 lg:shadow-[0_24px_64px_rgba(4,12,36,0.55)]">
-          {/* Glowing Circular Camel Medallion + Brand Title */}
+          {/* Floating OILCOM Crest Emblem + Brand Title */}
           <div className="flex flex-col items-center text-center mb-5">
-            <div className="w-16 h-16 rounded-full bg-gradient-to-b from-white/[0.14] to-white/[0.04] border border-white/20 shadow-[0_8px_28px_rgba(29,78,216,0.45)] flex items-center justify-center backdrop-blur-md">
-              <OilcomCamelMark className="w-11 h-11" />
+            <div className="relative flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full bg-gradient-to-b from-[#3B82F6]/30 via-[#D92027]/15 to-[#F5B800]/20 blur-xl scale-110 pointer-events-none"
+              />
+              <OilcomCamelMark className="relative w-[76px] h-[76px] sm:w-20 sm:h-20 drop-shadow-[0_10px_24px_rgba(6,18,52,0.75)]" />
             </div>
-            <span className="mt-2 font-display text-sm font-extrabold tracking-[0.12em] text-white">
+            <span className="mt-2 font-display text-sm font-extrabold tracking-[0.16em] text-white">
               OILCOM
             </span>
           </div>
