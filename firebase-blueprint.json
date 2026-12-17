@@ -232,6 +232,8 @@
         "paymentStatus": { "type": "string", "enum": ["pending", "successful", "failed", "refunded"] },
         "status": { "type": "string", "enum": ["pending", "confirmed", "processing", "dispatched", "delivered", "cancelled"] },
         "cancelReason": { "type": "string", "maxLength": 200 },
+        "rewardsAwarded": { "type": "boolean" },
+        "rewardsPointsAwarded": { "type": "number" },
         "createdAt": { "type": "object" },
         "updatedAt": { "type": "object" }
       },
@@ -525,6 +527,39 @@
         "updatedAt": { "type": "object" }
       },
       "required": ["imageUrl", "sortOrder", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Zero-PII lookup record mapping a CAMEL-XXXXX referral code to its owner UID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "createdAt": { "type": "object" }
+      },
+      "required": ["code", "ownerUid", "customerCode", "createdAt"]
+    },
+    "OrderReview": {
+      "title": "OrderReview",
+      "description": "Immutable customer star rating and optional comment on a delivered order.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "orderKind": { "type": "string", "enum": ["gas", "fuel"] },
+        "stationId": { "type": "string", "maxLength": 128 },
+        "stationName": { "type": "string", "maxLength": 120 },
+        "stationManagerUid": { "type": "string", "maxLength": 128 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "attendantUid": { "type": "string", "maxLength": 128 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "object" }
+      },
+      "required": ["orderId", "orderNumber", "customerId", "customerName", "orderKind", "rating", "createdAt"]
     }
   },
   "firestore": {
@@ -555,6 +590,8 @@
     "/system_settings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Configurable global OILCOM platform settings." },
     "/role_provisions/{provisionId}": { "schema": { "$ref": "#/entities/RoleProvision" }, "description": "Admin-created role invitations claimed on verified login." },
     "/station_staff/{staffId}": { "schema": { "$ref": "#/entities/StationStaff" }, "description": "Staff members assigned to specific OILCOM fuel or gas stations." },
-    "/homepage_slides/{slideId}": { "schema": { "$ref": "#/entities/HomepageSlide" }, "description": "Public homepage hero images and slideshow photos managed by Admin." }
+    "/homepage_slides/{slideId}": { "schema": { "$ref": "#/entities/HomepageSlide" }, "description": "Public homepage hero images and slideshow photos managed by Admin." },
+    "/referral_codes/{code}": { "schema": { "$ref": "#/entities/ReferralCode" }, "description": "Zero-PII lookup index for referral codes." },
+    "/order_reviews/{orderId}": { "schema": { "$ref": "#/entities/OrderReview" }, "description": "Immutable customer ratings and comments for delivered orders." }
   }
 }

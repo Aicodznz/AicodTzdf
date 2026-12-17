@@ -21,14 +21,39 @@ const adminAuth = getAuth(adminApp);
 const HMAC_SECRET =
   process.env.OILCOM_HMAC_SECRET || crypto.randomBytes(32).toString('hex');
 
+const MAX_CACHE_ENTRIES = 10_000;
+const HEX_PATTERN = /^[0-9a-f]+$/i;
+
 const usedQrNonces = new Map<string, number>();
+const usedUssdRefs = new Map<string, number>();
+const usedSandboxCallbacks = new Map<string, number>();
+const ussdPinAttempts = new Map<string, { attempts: number; expiresAt: number }>();
 const idempotencyCache = new Map<string, { expiresAt: number; body: unknown }>();
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function setBoundedMap<V>(map: Map<string, V>, key: string, value: V): void {
+  if (!map.has(key) && map.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
 
 function cleanupCaches(): void {
   const now = Date.now();
   for (const [key, exp] of usedQrNonces.entries()) {
     if (exp < now) usedQrNonces.delete(key);
+  }
+  for (const [key, exp] of usedUssdRefs.entries()) {
+    if (exp < now) usedUssdRefs.delete(key);
+  }
+  for (const [key, exp] of usedSandboxCallbacks.entries()) {
+    if (exp < now) usedSandboxCallbacks.delete(key);
+  }
+  for (const [key, val] of ussdPinAttempts.entries()) {
+    if (val.expiresAt < now) ussdPinAttempts.delete(key);
   }
   for (const [key, val] of idempotencyCache.entries()) {
     if (val.expiresAt < now) idempotencyCache.delete(key);
@@ -46,7 +71,7 @@ function rateLimit(maxRequests: number, windowMs: number) {
     const now = Date.now();
     const bucket = rateBuckets.get(key);
     if (!bucket || bucket.resetAt < now) {
-      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      setBoundedMap(rateBuckets, key, { count: 1, resetAt: now + windowMs });
       next();
       return;
     }
@@ -77,6 +102,10 @@ async function verifyFirebaseBearer(
     return;
   }
   const token = header.slice(7).trim();
+  if (!token || token.length > 8192) {
+    res.status(401).json({ error: 'Invalid authentication token.' });
+    return;
+  }
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     req.authUid = decoded.uid;
@@ -92,17 +121,90 @@ function signPayload(data: string): string {
 }
 
 function safeCompareHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  if (
+    typeof a !== 'string' ||
+    typeof b !== 'string' ||
+    a.length === 0 ||
+    a.length !== b.length ||
+    a.length % 2 !== 0 ||
+    !HEX_PATTERN.test(a) ||
+    !HEX_PATTERN.test(b)
+  ) {
+    return false;
+  }
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function verifySameOriginApi(req: Request, res: Response, next: NextFunction): void {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())) {
+    next();
+    return;
+  }
+  const originHeader = req.headers.origin;
+  if (!originHeader) {
+    next();
+    return;
+  }
+  try {
+    const originHost = new URL(originHeader).host.toLowerCase();
+    const rawHost =
+      (Array.isArray(req.headers['x-forwarded-host'])
+        ? req.headers['x-forwarded-host'][0]
+        : req.headers['x-forwarded-host']) ||
+      req.headers.host ||
+      '';
+    const requestHost = rawHost.split(',')[0].trim().toLowerCase();
+    const allowedHosts = [requestHost];
+    if (process.env.APP_URL) {
+      try {
+        allowedHosts.push(new URL(process.env.APP_URL).host.toLowerCase());
+      } catch {
+        // Ignore invalid APP_URL
+      }
+    }
+    if (originHost && allowedHosts.includes(originHost)) {
+      next();
+      return;
+    }
+  } catch {
+    // Malformed Origin header falls through to 403
+  }
+  res.status(403).json({ error: 'Cross-origin API mutation blocked.' });
 }
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(self), geolocation=(self), microphone=(), payment=(), usb=()'
+    );
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains'
+      );
+    }
+    next();
+  });
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    verifySameOriginApi(req, res, next);
+  });
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', service: 'oilcom-super-app', mode: 'sandbox-ready' });
+    res.json({ status: 'ok', service: 'oilcom-super-app' });
   });
 
   app.get('/api/public-config', (_req: Request, res: Response) => {
@@ -216,7 +318,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      usedQrNonces.set(parsed.nonce, parsed.exp + 3_600_000);
+      setBoundedMap(usedQrNonces, parsed.nonce, parsed.exp + 3_600_000);
       const pointsAwarded = Math.max(
         1,
         Math.floor((amountTzs / 1000) * Math.max(1, pointsPer1000))
@@ -284,7 +386,7 @@ async function startServer(): Promise<void> {
       };
 
       if (idempotencyKey) {
-        idempotencyCache.set(idempotencyKey, {
+        setBoundedMap(idempotencyCache, idempotencyKey, {
           expiresAt: Date.now() + 5 * 60_000,
           body: responseBody,
         });
@@ -300,12 +402,17 @@ async function startServer(): Promise<void> {
     rateLimit(15, 60_000),
     verifyFirebaseBearer,
     (req: AuthedRequest, res: Response) => {
-      const sandboxRef = String(req.body?.sandboxRef || '').trim();
-      const orderId = String(req.body?.orderId || '').trim();
+      const sandboxRef = String(req.body?.sandboxRef || '').trim().slice(0, 64);
+      const orderId = String(req.body?.orderId || '').trim().slice(0, 128);
       const amountTzs = Number(req.body?.amountTzs || 0);
       const outcome = req.body?.outcome === 'failed' ? 'failed' : 'successful';
       const callbackSignature = String(req.body?.callbackSignature || '').trim();
-      const targetUserId = String(req.body?.targetUserId || req.authUid || '').trim();
+      const targetUserId = String(req.body?.targetUserId || req.authUid || '').trim().slice(0, 128);
+
+      if (!sandboxRef || !orderId || !Number.isFinite(amountTzs) || amountTzs <= 0) {
+        res.status(400).json({ verified: false, error: 'Invalid callback parameters.' });
+        return;
+      }
 
       const expected = signPayload(`${sandboxRef}|${orderId}|${amountTzs}|${targetUserId}`);
       if (!callbackSignature || !safeCompareHex(callbackSignature, expected)) {
@@ -315,6 +422,15 @@ async function startServer(): Promise<void> {
         });
         return;
       }
+
+      if (usedSandboxCallbacks.has(sandboxRef)) {
+        res.status(409).json({
+          verified: false,
+          error: 'Sandbox callback reference was already verified.',
+        });
+        return;
+      }
+      setBoundedMap(usedSandboxCallbacks, sandboxRef, Date.now() + 3_600_000);
 
       res.json({
         verified: true,
@@ -326,14 +442,386 @@ async function startServer(): Promise<void> {
     }
   );
 
+  // Helper to extract OILCOM-PAY token whether scanned raw or from deep-link URL (?payqr=...)
+  const extractPaymentQrToken = (rawInput: string): string => {
+    const trimmed = rawInput.trim();
+    if (trimmed.startsWith('OILCOM-PAY:')) return trimmed;
+    try {
+      const url = new URL(trimmed);
+      const qp = url.searchParams.get('payqr');
+      if (qp && qp.trim().startsWith('OILCOM-PAY:')) {
+        return qp.trim();
+      }
+    } catch {
+      // Not a URL; fall through
+    }
+    return trimmed;
+  };
+
+  // Issue cryptographically signed Payment QR for Station / Attendant / Order USSD Push (30-min TTL)
+  app.post(
+    '/api/payments/qr-issue',
+    rateLimit(30, 60_000),
+    verifyFirebaseBearer,
+    (req: AuthedRequest, res: Response) => {
+      const amountTzs = Math.round(Number(req.body?.amountTzs || 0));
+      if (!Number.isFinite(amountTzs) || amountTzs < 500 || amountTzs > 50_000_000) {
+        res.status(400).json({ error: 'Amount must be between TZS 500 and TZS 50,000,000.' });
+        return;
+      }
+
+      const stationId = String(req.body?.stationId || '').trim().slice(0, 128);
+      const stationName = String(req.body?.stationName || 'OILCOM Station').trim().slice(0, 120);
+      const orderId = String(req.body?.orderId || '').trim().slice(0, 128);
+      const orderNumber = String(req.body?.orderNumber || '').trim().slice(0, 40);
+      const orderType = req.body?.orderType === 'gas' ? 'gas' : 'fuel';
+      const rawProvider = String(req.body?.provider || 'mpesa');
+      const provider = ['mpesa', 'airtel_money', 'mixx_by_yas'].includes(rawProvider)
+        ? rawProvider
+        : 'mpesa';
+      const description = String(req.body?.description || '').trim().slice(0, 140);
+
+      const issuedAt = Date.now();
+      const expiresAt = issuedAt + 30 * 60 * 1000;
+      const nonce = crypto.randomBytes(10).toString('hex');
+      const raw = `${req.authUid}|${amountTzs}|${stationId}|${orderId}|${issuedAt}|${expiresAt}|${nonce}`;
+      const sig = signPayload(raw);
+
+      const tokenObj = {
+        v: 1,
+        kind: 'pay',
+        uid: req.authUid,
+        amountTzs,
+        stationId,
+        stationName,
+        orderId,
+        orderNumber,
+        orderType,
+        provider,
+        description,
+        iat: issuedAt,
+        exp: expiresAt,
+        nonce,
+        sig,
+      };
+      const qrToken = `OILCOM-PAY:${Buffer.from(JSON.stringify(tokenObj)).toString('base64url')}`;
+      res.json({
+        qrToken,
+        expiresAt,
+        nonce,
+        amountTzs,
+      });
+    }
+  );
+
+  // Verify signed Payment QR token (raw token or ?payqr= URL)
+  app.post(
+    '/api/payments/qr-verify',
+    rateLimit(30, 60_000),
+    verifyFirebaseBearer,
+    (req: AuthedRequest, res: Response) => {
+      const qrToken = extractPaymentQrToken(String(req.body?.qrToken || ''));
+      if (!qrToken.startsWith('OILCOM-PAY:')) {
+        res.status(400).json({ error: 'Invalid OILCOM Payment QR format.' });
+        return;
+      }
+
+      let parsed: {
+        v: number;
+        kind: string;
+        uid: string;
+        amountTzs: number;
+        stationId?: string;
+        stationName?: string;
+        orderId?: string;
+        orderNumber?: string;
+        orderType?: 'fuel' | 'gas';
+        provider?: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+        description?: string;
+        iat: number;
+        exp: number;
+        nonce: string;
+        sig: string;
+      };
+      try {
+        const b64 = qrToken.slice('OILCOM-PAY:'.length);
+        parsed = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+      } catch {
+        res.status(400).json({ error: 'Malformed Payment QR payload.' });
+        return;
+      }
+
+      if (
+        parsed.kind !== 'pay' ||
+        !parsed.uid ||
+        !parsed.nonce ||
+        !parsed.sig ||
+        typeof parsed.exp !== 'number' ||
+        !Number.isFinite(parsed.amountTzs) ||
+        parsed.amountTzs <= 0
+      ) {
+        res.status(400).json({ error: 'Incomplete Payment QR fields.' });
+        return;
+      }
+
+      if (Date.now() > parsed.exp) {
+        res.status(400).json({ error: 'Payment QR code has expired. Request a fresh QR code.' });
+        return;
+      }
+
+      const raw = `${parsed.uid}|${parsed.amountTzs}|${parsed.stationId || ''}|${parsed.orderId || ''}|${parsed.iat}|${parsed.exp}|${parsed.nonce}`;
+      const expectedSig = signPayload(raw);
+      if (!safeCompareHex(parsed.sig, expectedSig)) {
+        res.status(403).json({ error: 'Payment QR signature verification failed.' });
+        return;
+      }
+
+      res.json({
+        verified: true,
+        qrToken,
+        issuerUid: parsed.uid,
+        amountTzs: parsed.amountTzs,
+        stationId: parsed.stationId || '',
+        stationName: parsed.stationName || 'OILCOM Station',
+        orderId: parsed.orderId || '',
+        orderNumber: parsed.orderNumber || '',
+        orderType: parsed.orderType === 'gas' ? 'gas' : 'fuel',
+        provider:
+          parsed.provider && ['mpesa', 'airtel_money', 'mixx_by_yas'].includes(parsed.provider)
+            ? parsed.provider
+            : 'mpesa',
+        description: parsed.description || '',
+        nonce: parsed.nonce,
+        expiresAt: parsed.exp,
+      });
+    }
+  );
+
+  // Verify customer OILCOM-QR signature without consuming loyalty nonce (for Staff Reverse USSD Push)
+  app.post(
+    '/api/payments/customer-qr-inspect',
+    rateLimit(25, 60_000),
+    verifyFirebaseBearer,
+    (req: AuthedRequest, res: Response) => {
+      const qrToken = String(req.body?.qrToken || '').trim();
+      if (!qrToken.startsWith('OILCOM-QR:')) {
+        res.status(400).json({ error: 'Invalid customer OILCOM-QR token format.' });
+        return;
+      }
+
+      let parsed: {
+        v: number;
+        uid: string;
+        code: string;
+        iat: number;
+        exp: number;
+        nonce: string;
+        sig: string;
+      };
+      try {
+        const b64 = qrToken.slice('OILCOM-QR:'.length);
+        parsed = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+      } catch {
+        res.status(400).json({ error: 'Malformed customer QR payload.' });
+        return;
+      }
+
+      if (!parsed.uid || !parsed.code || !parsed.nonce || !parsed.sig || typeof parsed.exp !== 'number') {
+        res.status(400).json({ error: 'Incomplete customer QR fields.' });
+        return;
+      }
+
+      if (Date.now() > parsed.exp) {
+        res.status(400).json({ error: 'Customer QR code has expired. Ask customer to refresh QR.' });
+        return;
+      }
+
+      const raw = `${parsed.uid}|${parsed.code}|${parsed.iat}|${parsed.exp}|${parsed.nonce}`;
+      const expectedSig = signPayload(raw);
+      if (!safeCompareHex(parsed.sig, expectedSig)) {
+        res.status(403).json({ error: 'Customer QR signature verification failed.' });
+        return;
+      }
+
+      res.json({
+        verified: true,
+        customerUid: parsed.uid,
+        customerCode: parsed.code,
+        expiresAt: parsed.exp,
+      });
+    }
+  );
+
+  // Initiate Sandbox Mobile Money USSD / STK Push prompt after scanning Payment QR or checkout
+  app.post(
+    '/api/payments/ussd-push-initiate',
+    rateLimit(20, 60_000),
+    verifyFirebaseBearer,
+    (req: AuthedRequest, res: Response) => {
+      const provider = String(req.body?.provider || 'mpesa');
+      const phone = String(req.body?.phone || '').trim();
+      const amountTzs = Math.round(Number(req.body?.amountTzs || 0));
+      const refCode = String(req.body?.refCode || '').trim().slice(0, 64);
+      const stationName = String(req.body?.stationName || 'OILCOM Tanzania').trim().slice(0, 100);
+
+      const mobileProviders = ['mpesa', 'airtel_money', 'mixx_by_yas'] as const;
+      if (!mobileProviders.includes(provider as (typeof mobileProviders)[number])) {
+        res.status(400).json({ error: 'Select M-Pesa, Mixx by Yas, or Airtel Money for USSD Push.' });
+        return;
+      }
+      const digitsOnly = phone.replace(/\D/g, '');
+      if (digitsOnly.length < 9 || digitsOnly.length > 15) {
+        res.status(400).json({ error: 'Enter a valid Tanzanian mobile number (e.g. 0712 345 678).' });
+        return;
+      }
+      if (!Number.isFinite(amountTzs) || amountTzs < 500 || amountTzs > 50_000_000) {
+        res.status(400).json({ error: 'Invalid USSD Push amount.' });
+        return;
+      }
+      if (!refCode) {
+        res.status(400).json({ error: 'Payment reference code is required.' });
+        return;
+      }
+
+      const carrierMap: Record<
+        'mpesa' | 'airtel_money' | 'mixx_by_yas',
+        { ussdCode: string; carrierName: string; promptTitleSw: string; promptTitleEn: string }
+      > = {
+        mpesa: {
+          ussdCode: '*150*00#',
+          carrierName: 'Vodacom M-Pesa',
+          promptTitleSw: 'M-Pesa PayBill · OILCOM',
+          promptTitleEn: 'Vodacom M-Pesa STK Push',
+        },
+        mixx_by_yas: {
+          ussdCode: '*150*01#',
+          carrierName: 'Mixx by Yas (Tigo Pesa)',
+          promptTitleSw: 'Mixx by Yas · Lipa OILCOM',
+          promptTitleEn: 'Mixx by Yas USSD Push',
+        },
+        airtel_money: {
+          ussdCode: '*150*60#',
+          carrierName: 'Airtel Money',
+          promptTitleSw: 'Airtel Money · Lipa OILCOM',
+          promptTitleEn: 'Airtel Money USSD Push',
+        },
+      };
+
+      const meta = carrierMap[provider as 'mpesa' | 'airtel_money' | 'mixx_by_yas'];
+      const sandboxRef = `USSD-${provider.toUpperCase().slice(0, 4)}-${crypto
+        .randomBytes(4)
+        .toString('hex')
+        .toUpperCase()}`;
+      const issuedAt = Date.now();
+      const callbackSignature = signPayload(
+        `USSD|${sandboxRef}|${refCode}|${amountTzs}|${req.authUid}`
+      );
+
+      res.json({
+        mode: 'SANDBOX_TEST',
+        sandboxRef,
+        provider,
+        carrierName: meta.carrierName,
+        ussdCode: meta.ussdCode,
+        promptTitleSw: meta.promptTitleSw,
+        promptTitleEn: meta.promptTitleEn,
+        phone,
+        amountTzs,
+        refCode,
+        stationName,
+        callbackSignature,
+        issuedAt,
+      });
+    }
+  );
+
+  // Confirm 4-digit Sandbox PIN on simulated USSD Push dialog (rate-limited + single-use)
+  app.post(
+    '/api/payments/ussd-push-confirm',
+    rateLimit(12, 60_000),
+    verifyFirebaseBearer,
+    (req: AuthedRequest, res: Response) => {
+      const sandboxRef = String(req.body?.sandboxRef || '').trim().slice(0, 64);
+      const refCode = String(req.body?.refCode || '').trim().slice(0, 64);
+      const amountTzs = Math.round(Number(req.body?.amountTzs || 0));
+      const pin = String(req.body?.pin || '').trim();
+      const callbackSignature = String(req.body?.callbackSignature || '').trim();
+
+      if (
+        !/^USSD-[A-Z0-9]{2,6}-[A-F0-9]{8}$/.test(sandboxRef) ||
+        !refCode ||
+        !Number.isFinite(amountTzs) ||
+        amountTzs < 500 ||
+        amountTzs > 50_000_000
+      ) {
+        res.status(400).json({ error: 'Invalid USSD Push payment session parameters.' });
+        return;
+      }
+
+      const expected = signPayload(`USSD|${sandboxRef}|${refCode}|${amountTzs}|${req.authUid}`);
+      if (!callbackSignature || !safeCompareHex(callbackSignature, expected)) {
+        res.status(403).json({ error: 'USSD Push session signature invalid.' });
+        return;
+      }
+
+      if (usedUssdRefs.has(sandboxRef)) {
+        res.status(409).json({
+          error: 'This USSD Push payment session has already been confirmed.',
+        });
+        return;
+      }
+
+      const attemptKey = `${req.authUid || 'anon'}:${sandboxRef}`;
+      const existingAttempt = ussdPinAttempts.get(attemptKey);
+      if (
+        existingAttempt &&
+        existingAttempt.attempts >= 3 &&
+        existingAttempt.expiresAt > Date.now()
+      ) {
+        res.status(429).json({
+          error: 'Maximum PIN attempts reached for this session. Request a fresh USSD Push.',
+        });
+        return;
+      }
+
+      if (!/^\d{4}$/.test(pin)) {
+        const nextCount =
+          existingAttempt && existingAttempt.expiresAt > Date.now()
+            ? existingAttempt.attempts + 1
+            : 1;
+        setBoundedMap(ussdPinAttempts, attemptKey, {
+          attempts: nextCount,
+          expiresAt: Date.now() + 15 * 60_000,
+        });
+        res.status(400).json({ error: 'Enter a valid 4-digit Sandbox PIN (e.g. 1234).' });
+        return;
+      }
+
+      ussdPinAttempts.delete(attemptKey);
+      setBoundedMap(usedUssdRefs, sandboxRef, Date.now() + 3_600_000);
+
+      res.json({
+        verified: true,
+        mode: 'SANDBOX_TEST',
+        sandboxRef,
+        status: 'pin_confirmed',
+        confirmedAt: new Date().toISOString(),
+      });
+    }
+  );
+
   app.all('/api/*', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/api/')) {
-      const msg = err instanceof Error ? err.message : 'Internal server error.';
-      res.status(500).json({ error: msg });
+      if (err instanceof SyntaxError && 'body' in err) {
+        res.status(400).json({ error: 'Invalid JSON request payload.' });
+        return;
+      }
+      console.error('[OILCOM API Error]', err);
+      res.status(500).json({ error: 'Internal server error.' });
       return;
     }
     next(err);

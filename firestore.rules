@@ -85,6 +85,12 @@ service cloud.firestore {
       return (val is int || val is float) && val >= 0;
     }
 
+    function expectedTierForLifetimePoints(pts) {
+      return pts >= 5000 ? 'Camel VIP'
+        : (pts >= 2000 ? 'Gold'
+          : (pts >= 500 ? 'Silver' : 'Bronze'));
+    }
+
     // --- Validation Blueprints ---
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'language', 'status', 'createdAt', 'updatedAt'])
@@ -257,7 +263,7 @@ service cloud.firestore {
 
     function isValidGasOrder(data) {
       return data.keys().hasAll(['orderNumber', 'customerId', 'customerName', 'orderKind', 'fulfillmentType', 'deliveryAddress', 'itemsSummary', 'itemsCount', 'totalTzs', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderNumber', 'customerId', 'customerName', 'customerPhone', 'agentId', 'stationId', 'stationManagerUid', 'stationAttendantUids', 'attendantUid', 'attendantName', 'orderKind', 'fulfillmentType', 'isEmergency', 'emergencyFeeTzs', 'vehicleDetails', 'gpsLat', 'gpsLng', 'emergencyNotes', 'deliveryAddress', 'itemsSummary', 'itemsCount', 'totalTzs', 'voucherId', 'voucherCode', 'discountTzs', 'paymentMethod', 'paymentStatus', 'status', 'cancelReason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderNumber', 'customerId', 'customerName', 'customerPhone', 'agentId', 'stationId', 'stationManagerUid', 'stationAttendantUids', 'attendantUid', 'attendantName', 'orderKind', 'fulfillmentType', 'isEmergency', 'emergencyFeeTzs', 'vehicleDetails', 'gpsLat', 'gpsLng', 'emergencyNotes', 'deliveryAddress', 'itemsSummary', 'itemsCount', 'totalTzs', 'voucherId', 'voucherCode', 'discountTzs', 'paymentMethod', 'paymentStatus', 'status', 'cancelReason', 'rewardsAwarded', 'rewardsPointsAwarded', 'createdAt', 'updatedAt'])
         && isValidString(data.orderNumber, 4, 40)
         && data.orderNumber.matches('^[A-Z0-9\\-]+$')
         && isValidId(data.customerId)
@@ -288,6 +294,8 @@ service cloud.firestore {
         && data.paymentStatus in ['pending', 'successful', 'failed', 'refunded']
         && data.status in ['pending', 'confirmed', 'processing', 'dispatched', 'delivered', 'cancelled']
         && (!('cancelReason' in data) || isValidString(data.cancelReason, 0, 200))
+        && (!('rewardsAwarded' in data) || data.rewardsAwarded is bool)
+        && (!('rewardsPointsAwarded' in data) || isNonNegNumber(data.rewardsPointsAwarded))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -535,6 +543,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReferralCode(data) {
+      return data.keys().hasAll(['code', 'ownerUid', 'customerCode', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerUid', 'customerCode', 'createdAt'])
+        && isValidString(data.code, 4, 32)
+        && data.code.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.ownerUid)
+        && isValidString(data.customerCode, 4, 32)
+        && data.customerCode.matches('^[A-Z0-9\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrderReview(data) {
+      return data.keys().hasAll(['orderId', 'orderNumber', 'customerId', 'customerName', 'orderKind', 'rating', 'createdAt'])
+        && data.keys().hasOnly(['orderId', 'orderNumber', 'customerId', 'customerName', 'orderKind', 'stationId', 'stationName', 'stationManagerUid', 'agentId', 'attendantUid', 'rating', 'comment', 'createdAt'])
+        && isValidId(data.orderId)
+        && isValidString(data.orderNumber, 4, 40)
+        && data.orderNumber.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.customerId)
+        && isValidString(data.customerName, 1, 120)
+        && data.orderKind in ['gas', 'fuel']
+        && (!('stationId' in data) || isValidString(data.stationId, 0, 128))
+        && (!('stationName' in data) || isValidString(data.stationName, 0, 120))
+        && (!('stationManagerUid' in data) || isValidString(data.stationManagerUid, 0, 128))
+        && (!('agentId' in data) || isValidString(data.agentId, 0, 128))
+        && (!('attendantUid' in data) || isValidString(data.attendantUid, 0, 128))
+        && data.rating is int
+        && data.rating >= 1 && data.rating <= 5
+        && (!('comment' in data) || isValidString(data.comment, 0, 400))
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Users (PII isolated; non-customer roles MUST come from Admin or verified RoleProvision)
@@ -575,13 +614,14 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // 3. Customer Profiles
+    // 3. Customer Profiles (referredBy can be claimed at most once atomically with referral bonus)
     match /customer_profiles/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isBootstrappedAdmin();
       allow create: if isSignedIn() && isValidId(userId) && isOwner(userId)
         && isValidCustomerProfile(incoming())
         && incoming().userId == request.auth.uid
+        && (!('referredBy' in incoming()) || incoming().referredBy == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(userId) && isValidCustomerProfile(incoming())
@@ -590,7 +630,20 @@ service cloud.firestore {
         && incoming().referralCode == existing().referralCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (isAdmin() || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['vehiclePlate', 'preferredFuel', 'referredBy', 'updatedAt'])));
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['vehiclePlate', 'preferredFuel', 'referredBy', 'updatedAt'])
+            && (
+              (!incoming().diff(existing()).affectedKeys().hasAny(['referredBy'])) ||
+              ((!('referredBy' in existing()) || existing().referredBy == '')
+                && ('referredBy' in incoming())
+                && isValidId(incoming().referredBy)
+                && exists(/databases/$(database)/documents/referral_codes/$(incoming().referredBy))
+                && get(/databases/$(database)/documents/referral_codes/$(incoming().referredBy)).data.ownerUid != request.auth.uid
+                && existsAfter(/databases/$(database)/documents/rewards_transactions/$('ref_in_' + userId)))
+            ))
+        );
       allow delete: if isValidId(userId) && isAdmin();
     }
 
@@ -660,7 +713,7 @@ service cloud.firestore {
       allow delete: if isValidId(productId) && isAdmin();
     }
 
-    // 8. Rewards Accounts (Authoritative points balance — customers CANNOT modify points!)
+    // 8. Rewards Accounts (Authoritative points balance — customers CANNOT arbitrarily modify points; +100 allowed only via atomic referral claim)
     match /rewards_accounts/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isApprovedAgent() || isStationOrGasManager() || isPumpAttendant());
       allow list: if isBootstrappedAdmin();
@@ -672,11 +725,30 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().customerCode == existing().customerCode
         && incoming().updatedAt == request.time
-        && (isAdmin() || isApprovedAgent() || isStationOrGasManager() || isPumpAttendant());
+        && (
+          isAdmin() ||
+          isApprovedAgent() ||
+          isStationOrGasManager() ||
+          isPumpAttendant() ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['pointsBalance', 'lifetimePoints', 'tier', 'updatedAt'])
+            && incoming().pointsBalance == existing().pointsBalance + 100
+            && incoming().lifetimePoints == existing().lifetimePoints + 100
+            && (
+              (userId == request.auth.uid
+                && incoming().tier == expectedTierForLifetimePoints(incoming().lifetimePoints)
+                && !exists(/databases/$(database)/documents/rewards_transactions/$('ref_in_' + request.auth.uid))
+                && existsAfter(/databases/$(database)/documents/rewards_transactions/$('ref_in_' + request.auth.uid))) ||
+              (userId != request.auth.uid
+                && incoming().tier == existing().tier
+                && !exists(/databases/$(database)/documents/rewards_transactions/$('ref_out_' + request.auth.uid))
+                && existsAfter(/databases/$(database)/documents/rewards_transactions/$('ref_out_' + request.auth.uid))
+                && getAfter(/databases/$(database)/documents/rewards_transactions/$('ref_out_' + request.auth.uid)).data.userId == userId)
+            ))
+        );
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // 9. Rewards Transactions (Customers can only submit pending redeem_request)
+    // 9. Rewards Transactions (Customers can submit pending redeem_request OR deterministic +100 referral bonus tx pair)
     match /rewards_transactions/{txId} {
       allow get: if isValidId(txId) && (isOwner(existing().userId) || isAdmin() || isApprovedAgent() || isStationOrGasManager() || isPumpAttendant());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
@@ -688,7 +760,21 @@ service cloud.firestore {
           isApprovedAgent() ||
           isStationOrGasManager() ||
           isPumpAttendant() ||
-          (incoming().userId == request.auth.uid && incoming().type == 'redeem_request' && incoming().status == 'pending')
+          (incoming().userId == request.auth.uid && incoming().type == 'redeem_request' && incoming().status == 'pending') ||
+          (txId == 'ref_in_' + request.auth.uid
+            && incoming().userId == request.auth.uid
+            && incoming().type == 'referral_bonus'
+            && incoming().points == 100
+            && incoming().status == 'completed'
+            && !exists(/databases/$(database)/documents/rewards_transactions/$(txId))
+            && getAfter(/databases/$(database)/documents/customer_profiles/$(request.auth.uid)).data.referredBy != '') ||
+          (txId == 'ref_out_' + request.auth.uid
+            && incoming().userId != request.auth.uid
+            && incoming().type == 'referral_bonus'
+            && incoming().points == 100
+            && incoming().status == 'completed'
+            && !exists(/databases/$(database)/documents/rewards_transactions/$(txId))
+            && incoming().userId == get(/databases/$(database)/documents/referral_codes/$(getAfter(/databases/$(database)/documents/customer_profiles/$(request.auth.uid)).data.referredBy)).data.ownerUid)
         );
       allow update: if isSignedIn() && isValidId(txId) && isValidRewardsTransaction(incoming())
         && incoming().userId == existing().userId
@@ -735,6 +821,8 @@ service cloud.firestore {
         && incoming().customerId == request.auth.uid
         && incoming().status == 'pending'
         && incoming().paymentStatus == 'pending'
+        && (!('rewardsAwarded' in incoming()) || incoming().rewardsAwarded == false)
+        && !('rewardsPointsAwarded' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(orderId) && isValidGasOrder(incoming())
@@ -750,11 +838,11 @@ service cloud.firestore {
               && incoming().status == 'cancelled'
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'updatedAt'])) ||
             ((isApprovedAgent() && (existing().agentId == request.auth.uid || existing().agentId == ''))
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'agentId', 'updatedAt'])) ||
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'agentId', 'rewardsAwarded', 'rewardsPointsAwarded', 'updatedAt'])) ||
             ((('stationManagerUid' in existing()) && isOwner(existing().stationManagerUid))
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])) ||
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'rewardsAwarded', 'rewardsPointsAwarded', 'updatedAt'])) ||
             ((('stationId' in existing()) && isPumpAttendantOfStation(existing().stationId))
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'attendantUid', 'attendantName', 'updatedAt']))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'attendantUid', 'attendantName', 'rewardsAwarded', 'rewardsPointsAwarded', 'updatedAt']))
           ))
         );
       allow delete: if isValidId(orderId) && isAdmin();
@@ -942,7 +1030,16 @@ service cloud.firestore {
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin());
       allow create: if isSignedIn() && isValidId(notifId) && isValidNotification(incoming())
         && incoming().createdAt == request.time
-        && (isAdmin() || isApprovedAgent() || isStationOrGasManager() || isPumpAttendant() || incoming().userId == request.auth.uid);
+        && (
+          isAdmin() ||
+          isApprovedAgent() ||
+          isStationOrGasManager() ||
+          isPumpAttendant() ||
+          incoming().userId == request.auth.uid ||
+          (incoming().category == 'rewards'
+            && exists(/databases/$(database)/documents/rewards_transactions/$('ref_out_' + request.auth.uid))
+            && get(/databases/$(database)/documents/rewards_transactions/$('ref_out_' + request.auth.uid)).data.userId == incoming().userId)
+        );
       allow update: if isSignedIn() && isValidId(notifId) && isValidNotification(incoming())
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
@@ -1033,6 +1130,47 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(slideId) && isAdmin();
+    }
+
+    // 29. Referral Codes (Zero-PII code-to-ownerUid exact lookup; no public list)
+    match /referral_codes/{code} {
+      allow get: if isValidId(code) && isSignedIn();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() && isValidId(code) && isValidReferralCode(incoming())
+        && incoming().code == code
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(code) && isAdmin();
+    }
+
+    // 30. Order Reviews (Immutable 1-5 star customer feedback per delivered order)
+    match /order_reviews/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isSignedIn() && (
+          existing().customerId == request.auth.uid ||
+          existing().agentId == request.auth.uid ||
+          existing().stationManagerUid == request.auth.uid ||
+          existing().attendantUid == request.auth.uid
+        ))
+      );
+      allow list: if isSignedIn() && (
+        existing().customerId == request.auth.uid ||
+        existing().agentId == request.auth.uid ||
+        existing().stationManagerUid == request.auth.uid ||
+        existing().attendantUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(orderId) && isValidOrderReview(incoming())
+        && incoming().orderId == orderId
+        && incoming().customerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/gas_orders/$(orderId))
+        && get(/databases/$(database)/documents/gas_orders/$(orderId)).data.customerId == request.auth.uid
+        && get(/databases/$(database)/documents/gas_orders/$(orderId)).data.status == 'delivered';
+      allow update: if false;
+      allow delete: if isValidId(orderId) && isAdmin();
     }
   }
 }

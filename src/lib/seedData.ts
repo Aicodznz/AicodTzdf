@@ -453,6 +453,8 @@ export async function ensureUserDocuments(
     const refCode = `CAMEL-${uid.slice(0, 5).toUpperCase()}`;
 
     const profileRef = doc(db, 'customer_profiles', uid);
+    let effectiveCustCode = custCode;
+    let effectiveRefCode = refCode;
     try {
       const pSnap = await getDoc(profileRef);
       if (!pSnap.exists()) {
@@ -466,9 +468,31 @@ export async function ensureUserDocuments(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      } else {
+        const existingProf = pSnap.data() as {
+          customerCode?: string;
+          referralCode?: string;
+        };
+        if (existingProf.customerCode) effectiveCustCode = existingProf.customerCode;
+        if (existingProf.referralCode) effectiveRefCode = existingProf.referralCode;
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `customer_profiles/${uid}`);
+    }
+
+    try {
+      const refCodeRef = doc(db, 'referral_codes', effectiveRefCode);
+      const refSnap = await getDoc(refCodeRef);
+      if (!refSnap.exists()) {
+        await setDoc(refCodeRef, {
+          code: effectiveRefCode,
+          ownerUid: uid,
+          customerCode: effectiveCustCode,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `referral_codes/${effectiveRefCode}`);
     }
 
     const rewardsRef = doc(db, 'rewards_accounts', uid);

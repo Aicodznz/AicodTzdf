@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,7 +7,10 @@ import {
   FileText,
   MapPin,
   Phone,
+  QrCode,
   ShieldAlert,
+  Smartphone,
+  Star,
   Truck,
   XCircle,
 } from 'lucide-react';
@@ -15,28 +18,40 @@ import { t } from '../i18n/translations';
 import {
   cancelCustomerOrder,
   settleSandboxPaymentInFirestore,
+  submitOrderReview,
 } from '../lib/firestoreActions';
 import type {
   DeliveryRecord,
   GasOrder,
   Language,
+  OilcomUser,
+  OrderReview,
   OrderStatus,
   PaymentRecord,
+  Promotion,
   Station,
+  SystemSettings,
   UserRole,
 } from '../types/oilcom';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
 import { OrderTrackingMap } from './OrderTrackingMap';
 import { ReceiptPreviewModal } from './ReceiptPreviewModal';
+import { UssdPushPayModal, type UssdPushPresetOrder } from './UssdPushPayModal';
 
 interface OrdersAndPaymentsModuleProps {
   lang: Language;
   effectiveRole: UserRole;
+  user?: OilcomUser;
   orders: GasOrder[];
   payments: PaymentRecord[];
   deliveries: DeliveryRecord[];
   stations: Station[];
+  reviews?: OrderReview[];
+  settings?: SystemSettings;
+  promotions?: Promotion[];
   googleMapsApiKey: string;
+  initialPayQrToken?: string | null;
+  onConsumePayQrToken?: () => void;
 }
 
 const STATUS_STEPS: OrderStatus[] = [
@@ -62,17 +77,38 @@ const STATUS_LABELS: Record<
 export function OrdersAndPaymentsModule({
   lang,
   effectiveRole,
+  user,
   orders,
   payments,
   deliveries,
   stations,
+  reviews = [],
+  settings,
+  promotions = [],
   googleMapsApiKey,
+  initialPayQrToken,
+  onConsumePayQrToken,
 }: OrdersAndPaymentsModuleProps) {
   const [filter, setFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<GasOrder | null>(null);
+  const [ussdModalOpen, setUssdModalOpen] = useState(false);
+  const [ussdPresetOrder, setUssdPresetOrder] = useState<UssdPushPresetOrder | null>(null);
+  const [ussdQrToken, setUssdQrToken] = useState<string | null>(null);
+  const [reviewDrafts, setReviewDrafts] = useState<
+    Record<string, { rating: number; comment: string }>
+  >({});
   const [feedback, setFeedback] = useState('');
+
+  useEffect(() => {
+    if (initialPayQrToken) {
+      setUssdPresetOrder(null);
+      setUssdQrToken(initialPayQrToken);
+      setUssdModalOpen(true);
+      onConsumePayQrToken?.();
+    }
+  }, [initialPayQrToken, onConsumePayQrToken]);
 
   const activeCount = orders.filter(
     (o) => !['delivered', 'cancelled'].includes(o.status)
@@ -118,16 +154,52 @@ export function OrdersAndPaymentsModule({
     setBusyId(pay.id);
     setFeedback('');
     try {
-      await settleSandboxPaymentInFirestore({
+      const res = await settleSandboxPaymentInFirestore({
         paymentId: pay.id,
         orderId: pay.orderId,
         orderKind: pay.orderType === 'fuel' ? 'fuel' : 'gas',
         newStatus: status,
         verified: status === 'successful',
+        settings,
+        promotions,
       });
-      setFeedback(`Sandbox payment ${pay.sandboxRef} marked ${status}.`);
+      setFeedback(
+        res.pointsAwarded > 0
+          ? `Sandbox payment ${pay.sandboxRef} marked ${status} (+${res.pointsAwarded} OILCOM pts credited).`
+          : `Sandbox payment ${pay.sandboxRef} marked ${status}.`
+      );
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Update failed.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReviewSubmit = async (order: GasOrder) => {
+    const draft = reviewDrafts[order.id] || { rating: 5, comment: '' };
+    const matchedStation = stations.find((s) => s.id === order.stationId);
+    setBusyId(`rev_${order.id}`);
+    setFeedback('');
+    try {
+      await submitOrderReview({
+        order,
+        rating: draft.rating,
+        comment: draft.comment,
+        stationName: matchedStation?.name,
+      });
+      setFeedback(
+        lang === 'sw'
+          ? `Asante! Tathmini yako ya nyota ${draft.rating}/5 kwa oda ${order.orderNumber} imepokelewa.`
+          : `Thank you! Your ${draft.rating}/5 rating for order ${order.orderNumber} was saved.`
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error
+          ? err.message
+          : lang === 'sw'
+            ? 'Imeshindwa kutuma tathmini.'
+            : 'Failed to submit review.'
+      );
     } finally {
       setBusyId(null);
     }
@@ -147,25 +219,42 @@ export function OrdersAndPaymentsModule({
           </p>
         </div>
 
-        <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-blue-950/60 w-full sm:w-auto">
-          {(['all', 'active', 'completed'] as const).map((tab) => (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+          {user && (
             <button
-              key={tab}
               type="button"
-              onClick={() => setFilter(tab)}
-              className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors cursor-pointer ${
-                filter === tab
-                  ? 'bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-[#F5B800] shadow-xs'
-                  : 'text-neutral-600 dark:text-neutral-400'
-              }`}
+              onClick={() => {
+                setUssdPresetOrder(null);
+                setUssdQrToken(null);
+                setUssdModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#0B2A6F] hover:bg-[#13419E] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {tab === 'all'
-                ? `${lang === 'sw' ? 'Zote' : 'All'} (${orders.length})`
-                : tab === 'active'
-                  ? `${lang === 'sw' ? 'Hivi Sasa' : 'Active'} (${activeCount})`
-                  : `${lang === 'sw' ? 'Kamili' : 'Done'} (${completedCount})`}
+              <QrCode className="w-3.5 h-3.5 text-[#F5B800]" />
+              <span>{lang === 'sw' ? 'Scan QR ya Malipo (USSD)' : 'Scan Payment QR (USSD)'}</span>
             </button>
-          ))}
+          )}
+
+          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-blue-950/60 w-full sm:w-auto">
+            {(['all', 'active', 'completed'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors cursor-pointer ${
+                  filter === tab
+                    ? 'bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-[#F5B800] shadow-xs'
+                    : 'text-neutral-600 dark:text-neutral-400'
+                }`}
+              >
+                {tab === 'all'
+                  ? `${lang === 'sw' ? 'Zote' : 'All'} (${orders.length})`
+                  : tab === 'active'
+                    ? `${lang === 'sw' ? 'Hivi Sasa' : 'Active'} (${activeCount})`
+                    : `${lang === 'sw' ? 'Kamili' : 'Done'} (${completedCount})`}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -231,6 +320,11 @@ export function OrdersAndPaymentsModule({
                     <p className="text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
                       {order.paymentMethod.toUpperCase()} · {order.paymentStatus}
                     </p>
+                    {order.rewardsAwarded && (order.rewardsPointsAwarded || 0) > 0 && (
+                      <p className="font-mono-num text-[11px] font-bold text-[#0B2A6F] dark:text-[#F5B800] whitespace-nowrap mt-0.5">
+                        +{order.rewardsPointsAwarded} {lang === 'sw' ? 'pointi' : 'pts'}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -297,6 +391,36 @@ export function OrdersAndPaymentsModule({
                 )}
 
                 <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 pt-0.5">
+                  {user &&
+                    order.status !== 'cancelled' &&
+                    order.paymentStatus === 'pending' &&
+                    (order.paymentMethod === 'mpesa' ||
+                      order.paymentMethod === 'mixx_by_yas' ||
+                      order.paymentMethod === 'airtel_money') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const st = stations.find((s) => s.id === order.stationId);
+                          setUssdQrToken(null);
+                          setUssdPresetOrder({
+                            orderId: order.id,
+                            orderNumber: order.orderNumber,
+                            orderType: order.orderKind,
+                            amountTzs: order.totalTzs,
+                            stationName: st?.name || 'OILCOM Station',
+                            provider: order.paymentMethod as 'mpesa' | 'mixx_by_yas' | 'airtel_money',
+                            phone: order.customerPhone || user.phone,
+                            description: order.itemsSummary,
+                          });
+                          setUssdModalOpen(true);
+                        }}
+                        className="min-h-[42px] sm:min-h-0 w-full sm:w-auto px-3 py-2 rounded-xl bg-[#F5B800] hover:bg-[#e5ab00] text-[#071A4A] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === 'sw' ? 'Lipa USSD Push' : 'Pay USSD Push'}</span>
+                      </button>
+                    )}
+
                   {order.status !== 'cancelled' && (
                     <button
                       type="button"
@@ -352,6 +476,126 @@ export function OrdersAndPaymentsModule({
                     googleMapsApiKey={googleMapsApiKey}
                   />
                 )}
+
+                {/* Customer Service Rating & Review (Delivered Orders) */}
+                {order.status === 'delivered' && (() => {
+                  const existingReview = reviews.find((r) => r.orderId === order.id);
+                  const draft = reviewDrafts[order.id] || { rating: 5, comment: '' };
+                  const isSubmittingReview = busyId === `rev_${order.id}`;
+
+                  if (existingReview) {
+                    return (
+                      <div className="pt-3 border-t border-neutral-100 dark:border-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+                              {lang === 'sw' ? 'Tathmini Yako:' : 'Your Rating:'}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <Star
+                                  key={star}
+                                  className={`w-3.5 h-3.5 ${
+                                    star <= existingReview.rating
+                                      ? 'text-[#F5B800] fill-[#F5B800]'
+                                      : 'text-neutral-300 dark:text-neutral-600'
+                                  }`}
+                                />
+                              ))}
+                            </span>
+                            <span className="font-mono-num font-bold text-neutral-900 dark:text-white">
+                              {existingReview.rating}/5
+                            </span>
+                          </div>
+                          {existingReview.comment && (
+                            <p className="text-neutral-600 dark:text-neutral-400">
+                              “{existingReview.comment}”
+                            </p>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-neutral-400 whitespace-nowrap shrink-0">
+                          {lang === 'sw' ? 'Asante kwa maoni' : 'Review recorded'}
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="pt-3 border-t border-neutral-100 dark:border-blue-950 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                          {lang === 'sw'
+                            ? 'Kadiria Huduma ya Oda Hii:'
+                            : 'Rate Service for This Order:'}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              aria-label={`Rate ${star} stars`}
+                              onClick={() =>
+                                setReviewDrafts((prev) => ({
+                                  ...prev,
+                                  [order.id]: {
+                                    rating: star,
+                                    comment: prev[order.id]?.comment ?? '',
+                                  },
+                                }))
+                              }
+                              className="p-1 rounded-md hover:bg-neutral-100 dark:hover:bg-blue-950/60 cursor-pointer"
+                            >
+                              <Star
+                                className={`w-4 h-4 transition-colors ${
+                                  star <= draft.rating
+                                    ? 'text-[#F5B800] fill-[#F5B800]'
+                                    : 'text-neutral-300 dark:text-neutral-600'
+                                }`}
+                              />
+                            </button>
+                          ))}
+                          <span className="ml-1 font-mono-num text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                            {draft.rating}/5
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          maxLength={400}
+                          value={draft.comment}
+                          onChange={(e) =>
+                            setReviewDrafts((prev) => ({
+                              ...prev,
+                              [order.id]: {
+                                rating: prev[order.id]?.rating ?? 5,
+                                comment: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder={
+                            lang === 'sw'
+                              ? 'Andika maoni mafupi kuhusu huduma (hiari)...'
+                              : 'Share brief feedback about delivery or service (optional)...'
+                          }
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSubmittingReview}
+                          onClick={() => handleReviewSubmit(order)}
+                          className="px-4 py-2 rounded-xl bg-[#F5B800] hover:bg-[#e5ab00] text-[#071A4A] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          {isSubmittingReview
+                            ? t(lang, 'loading')
+                            : lang === 'sw'
+                              ? 'Tuma Tathmini'
+                              : 'Submit Review'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })
@@ -514,6 +758,28 @@ export function OrdersAndPaymentsModule({
         }
         onClose={() => setReceiptOrder(null)}
       />
+
+      {user && (
+        <UssdPushPayModal
+          lang={lang}
+          open={ussdModalOpen}
+          user={user}
+          initialQrToken={ussdQrToken}
+          presetOrder={ussdPresetOrder}
+          onClose={() => {
+            setUssdModalOpen(false);
+            setUssdQrToken(null);
+            setUssdPresetOrder(null);
+          }}
+          onPaymentLogged={(ref) => {
+            setFeedback(
+              lang === 'sw'
+                ? `Malipo ya QR/USSD Push (${ref}) yamehifadhiwa kwenye Sandbox.`
+                : `QR/USSD Push transaction (${ref}) logged in Sandbox.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

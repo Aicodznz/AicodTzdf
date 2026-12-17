@@ -19,6 +19,7 @@ import { t } from '../i18n/translations';
 import { verifySignedQr } from '../lib/api';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  completeOrderWithRewards,
   createNotification,
   makeId,
   upsertDeliveryLiveLocation,
@@ -29,6 +30,7 @@ import type {
   Language,
   OilcomUser,
   OrderStatus,
+  Promotion,
   Station,
   SystemSettings,
   UserRole,
@@ -37,6 +39,7 @@ import { formatTimestamp, formatTzs } from './OilcomBrand';
 import { OrderTrackingMap } from './OrderTrackingMap';
 import { QrCameraScannerModal } from './QrCameraScannerModal';
 import { ReceiptPreviewModal } from './ReceiptPreviewModal';
+import { StaffPaymentQrPanel } from './StaffPaymentQrPanel';
 
 interface PumpAttendantModuleProps {
   lang: Language;
@@ -46,6 +49,7 @@ interface PumpAttendantModuleProps {
   orders: GasOrder[];
   deliveries: DeliveryRecord[];
   settings: SystemSettings;
+  promotions?: Promotion[];
   googleMapsApiKey?: string;
 }
 
@@ -57,6 +61,7 @@ export function PumpAttendantModule({
   orders,
   deliveries,
   settings,
+  promotions = [],
   googleMapsApiKey = '',
 }: PumpAttendantModuleProps) {
   const isAllowed =
@@ -310,66 +315,67 @@ export function PumpAttendantModule({
     setBusyId(order.id);
     setFeedback('');
     try {
-      const nextPaymentStatus =
-        nextStatus === 'delivered' ? 'successful' : order.paymentStatus;
+      const existingDel =
+        nextStatus === 'delivered'
+          ? deliveries.find((d) => d.orderId === order.id && d.status !== 'delivered')
+          : undefined;
 
-      await updateDoc(doc(db, 'gas_orders', order.id), {
-        status: nextStatus,
-        paymentStatus: nextPaymentStatus,
-        attendantUid: order.attendantUid || user.uid,
-        attendantName: order.attendantName || user.fullName,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (nextStatus === 'dispatched' && order.fulfillmentType === 'delivery') {
-        const delId = makeId('del');
-        await setDoc(doc(db, 'deliveries', delId), {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          customerId: order.customerId,
-          agentUid: user.uid,
-          driverName: (riderName.trim() || user.fullName || 'OILCOM Rider').slice(0, 100),
-          driverPhone: (riderPhone.trim() || user.phone || '+255 700 000 000').slice(0, 32),
-          vehiclePlate: (vehiclePlate.trim() || 'OIL-EMG-01').slice(0, 24),
-          status: 'en_route',
-          etaMinutes: Math.max(5, Number(etaMinutes) || 20),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      if (nextStatus === 'delivered' && sharingOrderId === order.id) {
+        stopGpsSharing();
       }
 
-      if (nextStatus === 'delivered') {
-        if (sharingOrderId === order.id) {
-          stopGpsSharing();
-        }
-        const existingDel = deliveries.find(
-          (d) => d.orderId === order.id && d.status !== 'delivered'
-        );
-        if (existingDel) {
-          await updateDoc(doc(db, 'deliveries', existingDel.id), {
-            status: 'delivered',
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      await createNotification({
-        userId: order.customerId,
-        titleSw: order.isEmergency
-          ? `Dharura ${order.orderNumber}: ${nextStatus.toUpperCase()}`
-          : `Oda ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
-        titleEn: order.isEmergency
-          ? `Emergency Fuel ${order.orderNumber}: ${nextStatus.toUpperCase()}`
-          : `Order ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
-        bodySw: `${activeStation.name} (${user.fullName}) imesasisha huduma yako kuwa ${nextStatus}.`,
-        bodyEn: `${activeStation.name} (${user.fullName}) updated your order to ${nextStatus}.`,
-        category: 'order',
+      const res = await completeOrderWithRewards({
+        order,
+        nextStatus,
+        extraOrderUpdates: {
+          attendantUid: order.attendantUid || user.uid,
+          attendantName: order.attendantName || user.fullName,
+        },
+        deliveryCreate:
+          nextStatus === 'dispatched' && order.fulfillmentType === 'delivery'
+            ? {
+                id: makeId('del'),
+                data: {
+                  orderId: order.id,
+                  orderNumber: order.orderNumber,
+                  customerId: order.customerId,
+                  agentUid: user.uid,
+                  driverName: (riderName.trim() || user.fullName || 'OILCOM Rider').slice(0, 100),
+                  driverPhone: (riderPhone.trim() || user.phone || '+255 700 000 000').slice(0, 32),
+                  vehiclePlate: (vehiclePlate.trim() || 'OIL-EMG-01').slice(0, 24),
+                  status: 'en_route',
+                  etaMinutes: Math.max(5, Number(etaMinutes) || 20),
+                },
+              }
+            : undefined,
+        deliveryCompleteId: existingDel?.id,
+        settings,
+        promotions,
+        actorUid: user.uid,
+        sourceLabel: activeStation.name,
+        notifyCustomer: {
+          titleSw: order.isEmergency
+            ? `Dharura ${order.orderNumber}: ${nextStatus.toUpperCase()}`
+            : `Oda ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
+          titleEn: order.isEmergency
+            ? `Emergency Fuel ${order.orderNumber}: ${nextStatus.toUpperCase()}`
+            : `Order ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
+          bodySw: `${activeStation.name} (${user.fullName}) imesasisha huduma yako kuwa ${nextStatus}.`,
+          bodyEn: `${activeStation.name} (${user.fullName}) updated your order to ${nextStatus}.`,
+        },
       });
+
+      const ptsNote =
+        res.pointsAwarded > 0
+          ? lang === 'sw'
+            ? ` (+${res.pointsAwarded} pointi kwa mteja)`
+            : ` (+${res.pointsAwarded} pts awarded to customer)`
+          : '';
 
       setFeedback(
         lang === 'sw'
-          ? `Oda ${order.orderNumber} imesasishwa kuwa ${nextStatus.toUpperCase()}.`
-          : `Order ${order.orderNumber} updated to ${nextStatus.toUpperCase()}.`
+          ? `Oda ${order.orderNumber} imesasishwa kuwa ${nextStatus.toUpperCase()}.${ptsNote}`
+          : `Order ${order.orderNumber} updated to ${nextStatus.toUpperCase()}.${ptsNote}`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `gas_orders/${order.id}`);
@@ -968,12 +974,21 @@ export function PumpAttendantModule({
         </div>
       )}
 
-      {/* Tab 3: Pump Attendant QR Rewards Scanner */}
+      {/* Tab 3: Pump Attendant QR Rewards Scanner & USSD Push QR */}
       {tab === 'qr' && (
-        <form
-          onSubmit={handleVerifyCustomerQr}
-          className="max-w-xl rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5 sm:space-y-4"
-        >
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+          <StaffPaymentQrPanel
+            lang={lang}
+            stationId={activeStation.id}
+            stationName={activeStation.name}
+            defaultOrderType="fuel"
+            pendingOrders={stationOrders}
+          />
+
+          <form
+            onSubmit={handleVerifyCustomerQr}
+            className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5 sm:space-y-4"
+          >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display font-bold text-base sm:text-lg flex items-center gap-2">
               <QrCode className="w-5 h-5 text-[#F5B800] shrink-0" />
@@ -1047,7 +1062,8 @@ export function PumpAttendantModule({
               );
             }}
           />
-        </form>
+          </form>
+        </div>
       )}
 
       <ReceiptPreviewModal

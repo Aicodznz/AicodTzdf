@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { QRCodeCanvas } from 'qrcode.react';
 import {
   AlertTriangle,
   Banknote,
@@ -14,6 +15,7 @@ import {
   Minus,
   Navigation,
   Plus,
+  QrCode,
   ShoppingCart,
   Smartphone,
   Store,
@@ -28,6 +30,7 @@ import {
   type MatchedGisZone,
 } from '../data/oilcomGeoJson';
 import { t } from '../i18n/translations';
+import { issuePaymentQr } from '../lib/api';
 import { placeCustomerOrder } from '../lib/firestoreActions';
 import { downloadOrderReceiptPdf } from '../lib/pdfGenerator';
 import type {
@@ -46,6 +49,7 @@ import {
   GasCylinderGraphic,
   OILCOM_LPG_CYLINDERS_SRC,
 } from './OilcomBrand';
+import { UssdPushPayModal } from './UssdPushPayModal';
 
 interface FuelAndGasModuleProps {
   mode: 'gas' | 'fuel';
@@ -174,6 +178,7 @@ export function FuelAndGasModule({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [placedInfo, setPlacedInfo] = useState<{
+    orderId: string;
     orderNumber: string;
     sandboxRef: string;
     provider: PaymentProvider;
@@ -185,7 +190,10 @@ export function FuelAndGasModule({
     deliveryAddress: string;
     fulfillmentType: 'delivery' | 'pickup';
     orderKind: 'gas' | 'fuel';
+    stationName?: string;
+    paymentQrUrl?: string;
   } | null>(null);
+  const [ussdModalOpen, setUssdModalOpen] = useState(false);
 
   React.useEffect(() => {
     if (mode !== 'fuel') {
@@ -403,11 +411,36 @@ export function FuelAndGasModule({
         discountTzs: appliedDiscountTzs,
       });
 
+      let paymentQrUrl: string | undefined;
+      if (
+        (paymentMethod === 'mpesa' ||
+          paymentMethod === 'airtel_money' ||
+          paymentMethod === 'mixx_by_yas') &&
+        res.finalTotalTzs >= 500
+      ) {
+        try {
+          const qrRes = await issuePaymentQr({
+            amountTzs: res.finalTotalTzs,
+            stationId: selectedStationId || '',
+            stationName: station?.name || 'OILCOM Station',
+            orderId: res.orderId,
+            orderNumber: res.orderNumber,
+            orderType: mode,
+            provider: paymentMethod,
+            description: itemsSummaryText,
+          });
+          paymentQrUrl = `${window.location.origin}/?payqr=${encodeURIComponent(qrRes.qrToken)}`;
+        } catch {
+          // Non-blocking: order succeeded even if QR generation skipped
+        }
+      }
+
       setCart([]);
       setAppliedVoucher(null);
       setVoucherInput('');
       setVoucherMsg('');
       setPlacedInfo({
+        orderId: res.orderId,
         orderNumber: res.orderNumber,
         sandboxRef: res.sandboxRef,
         provider: paymentMethod,
@@ -419,6 +452,8 @@ export function FuelAndGasModule({
         deliveryAddress: resolvedAddress,
         fulfillmentType,
         orderKind: mode,
+        stationName: station?.name || 'OILCOM Station',
+        paymentQrUrl,
       });
       onOrderSuccess({
         orderNumber: res.orderNumber,
@@ -510,22 +545,77 @@ export function FuelAndGasModule({
           </div>
 
           {placedInfo.provider !== 'cod' && (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#0E172E] border border-blue-200 dark:border-blue-900 text-xs space-y-1">
-              <p className="font-bold text-[#0B2A6F] dark:text-[#F5B800] flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 shrink-0" />
-                {lang === 'sw'
-                  ? `Muhtasari wa Malipo (${placedInfo.provider.replace(/_/g, ' ').toUpperCase()} — Sandbox STK Push)`
-                  : `Payment Prompt Preview (${placedInfo.provider.replace(/_/g, ' ').toUpperCase()} — Sandbox)`}
-              </p>
-              <p className="text-neutral-600 dark:text-neutral-300">
-                {lang === 'sw'
-                  ? `Ujumbe wa jaribio la USSD umeandaliwa kwa namba ${placedInfo.phone}. Hakuna fedha halisi zilizokatwa; fungua kichupo cha Oda kufuatilia uwasilishaji.`
-                  : `Sandbox USSD confirmation generated for ${placedInfo.phone}. No real funds are charged; open the Orders tab to track live delivery.`}
-              </p>
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#0E172E] border border-blue-200 dark:border-blue-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <p className="font-bold text-[#0B2A6F] dark:text-[#F5B800] flex items-center gap-1.5">
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  {lang === 'sw'
+                    ? `Malipo ya ${placedInfo.provider.replace(/_/g, ' ').toUpperCase()} — USSD Push & QR (Sandbox)`
+                    : `${placedInfo.provider.replace(/_/g, ' ').toUpperCase()} — USSD Push & QR (Sandbox)`}
+                </p>
+                <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                  {lang === 'sw'
+                    ? `Bofya kitufe chini kufungua USSD Push kwa namba ${placedInfo.phone} au scan QR hii kwenye simu nyingine kutuma ombi la USSD Push.`
+                    : `Click below to launch the Sandbox USSD Push prompt for ${placedInfo.phone}, or scan this QR code from another phone to pay.`}
+                </p>
+                {(placedInfo.provider === 'mpesa' ||
+                  placedInfo.provider === 'mixx_by_yas' ||
+                  placedInfo.provider === 'airtel_money') && (
+                  <button
+                    type="button"
+                    onClick={() => setUssdModalOpen(true)}
+                    className="mt-1 px-3.5 py-2 rounded-xl bg-[#F5B800] hover:bg-[#e5ab00] text-[#071A4A] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>
+                      {lang === 'sw'
+                        ? 'Fungua USSD Push Simulator'
+                        : 'Launch USSD Push Simulator'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {placedInfo.paymentQrUrl && (
+                <div className="flex flex-col items-center gap-1 p-2 rounded-xl bg-white border border-neutral-200 shrink-0 self-start sm:self-center">
+                  <QRCodeCanvas
+                    value={placedInfo.paymentQrUrl}
+                    size={96}
+                    bgColor="#FFFFFF"
+                    fgColor="#0B2A6F"
+                    level="M"
+                  />
+                  <span className="text-[10px] font-mono-num font-bold text-[#0B2A6F]">
+                    {lang === 'sw' ? 'Scan Ulipe (USSD)' : 'Scan to Pay'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
+
+      {placedInfo &&
+        (placedInfo.provider === 'mpesa' ||
+          placedInfo.provider === 'mixx_by_yas' ||
+          placedInfo.provider === 'airtel_money') && (
+          <UssdPushPayModal
+            lang={lang}
+            open={ussdModalOpen}
+            user={user}
+            presetOrder={{
+              orderId: placedInfo.orderId,
+              orderNumber: placedInfo.orderNumber,
+              orderType: placedInfo.orderKind,
+              amountTzs: placedInfo.totalTzs,
+              stationName: placedInfo.stationName,
+              provider: placedInfo.provider,
+              phone: placedInfo.phone,
+              description: placedInfo.itemsSummary,
+            }}
+            onClose={() => setUssdModalOpen(false)}
+          />
+        )}
 
       {cart.length > 0 && (
         <button

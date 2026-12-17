@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Star,
   Trash2,
   Upload,
   UserPlus,
@@ -58,6 +59,7 @@ import {
   adminBulkUpdateBusinesses,
   adminBulkUpdateProvisionsStatus,
   adminBulkUpdateUsersStatus,
+  completeOrderWithRewards,
   createNotification,
   deleteStationStaffMember,
   isProtectedAdminAccount,
@@ -76,8 +78,10 @@ import type {
   HomepageSlide,
   Language,
   OilcomUser,
+  OrderReview,
   OrderStatus,
   Product,
+  Promotion,
   ProvisionedRole,
   RewardsTransaction,
   RoleProvision,
@@ -108,7 +112,9 @@ interface AdminConsoleModuleProps {
   rewardsTx: RewardsTransaction[];
   inventory: AgentInventoryItem[];
   auditLogs: AuditLogEntry[];
+  reviews?: OrderReview[];
   settings: SystemSettings;
+  promotions?: Promotion[];
   homepageSlides?: HomepageSlide[];
   googleMapsApiKey?: string;
 }
@@ -127,7 +133,9 @@ export function AdminConsoleModule({
   rewardsTx,
   inventory,
   auditLogs,
+  reviews = [],
   settings,
+  promotions = [],
   homepageSlides = [],
   googleMapsApiKey = '',
 }: AdminConsoleModuleProps) {
@@ -436,36 +444,38 @@ export function AdminConsoleModule({
 
   const handleAdminOrderStatus = async (order: GasOrder, status: OrderStatus) => {
     try {
-      await updateDoc(doc(db, 'gas_orders', order.id), {
-        status,
-        paymentStatus:
-          status === 'delivered' && order.paymentStatus === 'pending'
-            ? 'successful'
-            : order.paymentStatus,
-        updatedAt: serverTimestamp(),
-      });
-      await createNotification({
-        userId: order.customerId,
-        category: 'order',
-        titleSw: `Oda ${order.orderNumber} — ${status.toUpperCase()}`,
-        titleEn: `Order ${order.orderNumber} — ${status.toUpperCase()}`,
-        bodySw: order.isEmergency
-          ? `Oda yako ya dharura (${order.itemsSummary}) imesasishwa na Admin kuwa ${status}.`
-          : `Hali ya oda yako (${order.itemsSummary}) sasa ni ${status}.`,
-        bodyEn: order.isEmergency
-          ? `Your Emergency Fuel order (${order.itemsSummary}) was updated to ${status} by Admin.`
-          : `Your order (${order.itemsSummary}) status is now ${status}.`,
+      const deliveryCompleteId =
+        status === 'delivered'
+          ? deliveries.find((d) => d.orderId === order.id && d.status !== 'delivered')?.id
+          : undefined;
+      const res = await completeOrderWithRewards({
+        order,
+        nextStatus: status,
+        deliveryCompleteId,
+        settings,
+        promotions,
+        sourceLabel: 'Admin Console',
+        notifyCustomer: {
+          titleSw: `Oda ${order.orderNumber} — ${status.toUpperCase()}`,
+          titleEn: `Order ${order.orderNumber} — ${status.toUpperCase()}`,
+          bodySw: order.isEmergency
+            ? `Oda yako ya dharura (${order.itemsSummary}) imesasishwa na Admin kuwa ${status}.`
+            : `Hali ya oda yako (${order.itemsSummary}) sasa ni ${status}.`,
+          bodyEn: order.isEmergency
+            ? `Your Emergency Fuel order (${order.itemsSummary}) was updated to ${status} by Admin.`
+            : `Your order (${order.itemsSummary}) status is now ${status}.`,
+        },
       });
       await writeAuditLog({
         action: 'ADMIN_ORDER_STATUS',
         targetCollection: 'gas_orders',
         targetId: order.id,
-        summary: `Order ${order.orderNumber} -> ${status}`,
+        summary: `Order ${order.orderNumber} -> ${status}${res.pointsAwarded > 0 ? ` (+${res.pointsAwarded} pts)` : ''}`,
       });
       setFeedback(
         lang === 'sw'
-          ? `Oda ${order.orderNumber} imesasishwa kuwa ${status}.`
-          : `Order ${order.orderNumber} updated to ${status}.`
+          ? `Oda ${order.orderNumber} imesasishwa kuwa ${status}.${res.pointsAwarded > 0 ? ` (+${res.pointsAwarded} pointi za mteja)` : ''}`
+          : `Order ${order.orderNumber} updated to ${status}.${res.pointsAwarded > 0 ? ` (+${res.pointsAwarded} customer pts credited)` : ''}`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `gas_orders/${order.id}`);
@@ -1090,6 +1100,74 @@ export function AdminConsoleModule({
                 </ResponsiveContainer>
               </div>
             </div>
+          </div>
+
+          {/* Service Quality & Customer Reviews Summary */}
+          <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white flex items-center gap-2">
+                <Star className="w-4 h-4 text-[#F5B800] fill-[#F5B800] shrink-0" />
+                <span>
+                  {lang === 'sw'
+                    ? 'Tathmini & Maoni ya Wateja'
+                    : 'Customer Service Ratings & Reviews'}
+                </span>
+              </h3>
+              <span className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                {reviews.length > 0
+                  ? `${(
+                      reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+                    ).toFixed(1)} / 5 (${reviews.length})`
+                  : lang === 'sw'
+                    ? 'Hakuna tathmini bado'
+                    : 'No reviews yet'}
+              </span>
+            </div>
+            {reviews.length === 0 ? (
+              <p className="text-xs text-neutral-500 py-4 text-center">
+                {lang === 'sw'
+                  ? 'Tathmini za wateja baada ya oda kufika zitaonekana hapa.'
+                  : 'Customer ratings submitted after order delivery will appear here.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-neutral-100 dark:divide-blue-950">
+                {reviews.slice(0, 6).map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-neutral-900 dark:text-white truncate">
+                        {rev.customerName} · {rev.orderNumber}
+                        {rev.stationName ? ` · ${rev.stationName}` : ''}
+                      </p>
+                      {rev.comment && (
+                        <p className="text-neutral-600 dark:text-neutral-400 mt-0.5">
+                          “{rev.comment}”
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="inline-flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            className={`w-3.5 h-3.5 ${
+                              s <= rev.rating
+                                ? 'text-[#F5B800] fill-[#F5B800]'
+                                : 'text-neutral-300 dark:text-neutral-600'
+                            }`}
+                          />
+                        ))}
+                      </span>
+                      <span className="font-mono-num font-bold text-neutral-900 dark:text-white">
+                        {rev.rating}/5
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3573,12 +3651,34 @@ export function AdminConsoleModule({
                             GPS: {ord.gpsLat.toFixed(4)}, {ord.gpsLng.toFixed(4)}
                           </a>
                         )}
+                        {(() => {
+                          const ordReview = reviews.find((r) => r.orderId === ord.id);
+                          if (!ordReview) return null;
+                          return (
+                            <p className="text-[11px] text-neutral-600 dark:text-neutral-300 flex items-center gap-1">
+                              <Star className="w-3 h-3 text-[#F5B800] fill-[#F5B800] shrink-0" />
+                              <span className="font-mono-num font-bold">
+                                {ordReview.rating}/5
+                              </span>
+                              {ordReview.comment ? (
+                                <span className="truncate">· “{ordReview.comment}”</span>
+                              ) : null}
+                            </p>
+                          );
+                        })()}
                       </div>
 
                       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-                        <span className="font-mono-num font-bold text-sm text-neutral-900 dark:text-white">
-                          {formatTzs(ord.totalTzs)}
-                        </span>
+                        <div className="sm:text-right">
+                          <span className="font-mono-num font-bold text-sm text-neutral-900 dark:text-white">
+                            {formatTzs(ord.totalTzs)}
+                          </span>
+                          {ord.rewardsAwarded && (ord.rewardsPointsAwarded || 0) > 0 && (
+                            <p className="font-mono-num text-[10.5px] font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                              +{ord.rewardsPointsAwarded} pts
+                            </p>
+                          )}
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {ord.status !== 'cancelled' && (
                             <>

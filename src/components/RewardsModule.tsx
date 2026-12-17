@@ -9,11 +9,10 @@ import {
   Share2,
   Ticket,
 } from 'lucide-react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
 import { t } from '../i18n/translations';
 import { issueSignedQr } from '../lib/api';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { submitRewardRedemption } from '../lib/firestoreActions';
+import { claimReferralCodeWithBonus, submitRewardRedemption } from '../lib/firestoreActions';
 import type {
   CustomerProfile,
   Language,
@@ -110,7 +109,8 @@ export function RewardsModule({
   const [redeemBusy, setRedeemBusy] = useState<string | null>(null);
   const [redeemFeedback, setRedeemFeedback] = useState('');
   const [refInput, setRefInput] = useState('');
-  const [refStatus, setRefStatus] = useState('');
+  const [refBusy, setRefBusy] = useState(false);
+  const [refStatus, setRefStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const customerCode =
     rewards?.customerCode ||
@@ -185,23 +185,29 @@ export function RewardsModule({
     e.preventDefault();
     const cleaned = refInput.trim().toUpperCase();
     if (cleaned.length < 4) return;
+    setRefBusy(true);
+    setRefStatus(null);
     try {
-      await updateDoc(doc(db, 'customer_profiles', user.uid), {
-        referredBy: cleaned.slice(0, 32),
-        updatedAt: serverTimestamp(),
+      const res = await claimReferralCodeWithBonus({
+        userId: user.uid,
+        customerCode,
+        referralCodeInput: cleaned,
       });
-      setRefStatus(
-        lang === 'sw'
-          ? `Msimbo wa rafiki (${cleaned}) umehifadhiwa.`
-          : `Referral code (${cleaned}) linked to your profile.`
-      );
+      setRefStatus({
+        ok: true,
+        msg:
+          lang === 'sw'
+            ? `Hongera! Msimbo ${res.code} umeunganishwa na wewe na rafiki yako mmepata +${res.bonusPoints} pointi kila mmoja.`
+            : `Success! Code ${res.code} linked — you and your referrer each earned +${res.bonusPoints} bonus points.`,
+      });
       setRefInput('');
     } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.UPDATE,
-        `customer_profiles/${user.uid}`
-      );
+      setRefStatus({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Unable to link referral code.',
+      });
+    } finally {
+      setRefBusy(false);
     }
   };
 
@@ -374,8 +380,8 @@ export function RewardsModule({
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                   {lang === 'sw'
-                    ? 'Shiriki msimbo wako au weka msimbo wa aliyekualika.'
-                    : 'Share your referral code or link the code of who invited you.'}
+                    ? 'Shiriki msimbo wako au weka msimbo wa aliyekualika — nyote mtapata +100 pointi papo hapo!'
+                    : 'Share your code or enter an invite code — both of you earn +100 points instantly!'}
                 </p>
               </div>
               <button
@@ -404,24 +410,32 @@ export function RewardsModule({
                   value={refInput}
                   onChange={(e) => setRefInput(e.target.value)}
                   placeholder="CAMEL-XXXXX"
+                  disabled={refBusy}
                   className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-200 dark:border-blue-950 bg-neutral-50 dark:bg-[#091022] text-xs text-neutral-900 dark:text-white font-mono-num uppercase"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold cursor-pointer shrink-0"
+                  disabled={refBusy || refInput.trim().length < 4}
+                  className="px-4 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-50"
                 >
-                  {t(lang, 'submit')}
+                  {refBusy ? t(lang, 'loading') : t(lang, 'submit')}
                 </button>
               </form>
             ) : (
-              <p className="mt-3 text-xs text-blue-700 dark:text-blue-300">
+              <p className="mt-3 text-xs text-emerald-700 dark:text-emerald-400">
                 {lang === 'sw' ? 'Ulialikwa na:' : 'Referred by:'}{' '}
-                <span className="font-mono-num font-semibold">{profile.referredBy}</span>
+                <span className="font-mono-num font-semibold">{profile.referredBy}</span> · +100 pts
               </p>
             )}
             {refStatus && (
-              <p className="mt-2 text-xs text-blue-700 dark:text-blue-300">
-                {refStatus}
+              <p
+                className={`mt-2 text-xs font-medium ${
+                  refStatus.ok
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-[#D92027] dark:text-red-400'
+                }`}
+              >
+                {refStatus.msg}
               </p>
             )}
           </div>

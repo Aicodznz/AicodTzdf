@@ -262,6 +262,66 @@ export function HomeDashboard({
     <div className="w-full min-h-full flex flex-col bg-[#EEF3FA] dark:bg-[#060B18]">
       {/* SECTION 1: Hero Showcase & 4-Tile Quick Access Dock */}
       <section className="relative overflow-hidden bg-gradient-to-br from-[#06247A] via-[#0F49CC] to-[#082A8C] text-white">
+        {/* Refined Sculpted Curved Swoop (Mobile) */}
+        <svg
+          viewBox="0 0 390 32"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className={`sm:hidden pointer-events-none absolute -top-px inset-x-0 w-full h-[26px] z-20 drop-shadow-[0_4px_10px_rgba(3,14,52,0.22)] ${
+            isGuest
+              ? 'text-white dark:text-[#0B1326]'
+              : 'text-[#0B2A6F]'
+          }`}
+        >
+          <path
+            d="M0,0 L390,0 L390,3 C295,3 235,5 178,17 C132,27 88,30 42,27 C20,25 8,21 0,17 Z"
+            fill="currentColor"
+          />
+          <path
+            d="M0,17 C8,21 20,25 42,27 C88,30 132,27 178,17 C235,5 295,3 390,3"
+            fill="none"
+            stroke="#D92027"
+            strokeWidth="3"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d="M0,19.2 C10,23 22,26.8 42,28.8 C88,31.6 132,28.8 178,18.8 C235,6.8 295,4.8 390,4.8"
+            fill="none"
+            stroke="#F5B800"
+            strokeWidth="1.75"
+            strokeOpacity="0.95"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+
+        {/* Refined Sculpted Curved Swoop (Tablet / Desktop) */}
+        <svg
+          viewBox="0 0 1440 46"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="hidden sm:block pointer-events-none absolute -top-px inset-x-0 w-full h-[34px] lg:h-[40px] z-20 text-white dark:text-[#0B1326] drop-shadow-[0_6px_14px_rgba(3,14,52,0.2)]"
+        >
+          <path
+            d="M0,0 L1440,0 L1440,2 C1060,2 680,3 460,18 C320,28 220,42 124,41 C64,40 24,31 0,22 Z"
+            fill="currentColor"
+          />
+          <path
+            d="M0,22 C24,31 64,40 124,41 C220,42 320,28 460,18 C680,3 1060,2 1440,2"
+            fill="none"
+            stroke="#D92027"
+            strokeWidth="3.5"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d="M0,24.8 C24,33.8 64,42.5 124,43.5 C220,44.5 320,30.5 460,20.5 C680,5.5 1060,4.2 1440,4.2"
+            fill="none"
+            stroke="#F5B800"
+            strokeWidth="2"
+            strokeOpacity="0.95"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+
         {/* Desktop / Tablet Hero Photo Layer */}
         {activeSlide && !heroImgFailed && (
           <div className="hidden sm:block absolute inset-0 lg:left-[26%] overflow-hidden pointer-events-none lg:[mask-image:linear-gradient(90deg,transparent_0%,rgba(0,0,0,0.55)_22%,black_45%)]">
@@ -292,7 +352,7 @@ export function HomeDashboard({
         />
 
         {/* Hero Inner Content Container */}
-        <div className="relative z-10 w-full px-3.5 sm:px-6 lg:px-10 pt-5 sm:pt-6 lg:pt-7 pb-4 sm:pb-5 flex flex-col justify-between gap-4 sm:gap-5 sm:min-h-[410px] lg:min-h-[440px]">
+        <div className="relative z-10 w-full px-3.5 sm:px-6 lg:px-10 pt-8 sm:pt-10 lg:pt-11 pb-4 sm:pb-5 flex flex-col justify-between gap-4 sm:gap-5 sm:min-h-[420px] lg:min-h-[452px]">
           {/* Signed-In Profile Badge + Slideshow Arrows + Admin Media Control */}
           {(!isGuest || heroSlides.length > 1 || effectiveRole === 'admin') && (
             <div className="flex flex-wrap items-center justify-between gap-2">

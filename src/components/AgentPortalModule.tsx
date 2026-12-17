@@ -1,12 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BarChart3,
   Camera,
   CheckCircle2,
+  Download,
   FileText,
   MapPin,
   Package,
+  Printer,
   QrCode,
   Radio,
+  Star,
   Store,
   Truck,
 } from 'lucide-react';
@@ -21,6 +26,7 @@ import { t } from '../i18n/translations';
 import { verifySignedQr } from '../lib/api';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  completeOrderWithRewards,
   createNotification,
   makeId,
   upsertDeliveryLiveLocation,
@@ -32,8 +38,10 @@ import type {
   GasOrder,
   Language,
   OilcomUser,
+  OrderReview,
   OrderStatus,
   Product,
+  Promotion,
   Station,
   StockMovement,
   SystemSettings,
@@ -43,6 +51,7 @@ import { formatTimestamp, formatTzs } from './OilcomBrand';
 import { OrderTrackingMap } from './OrderTrackingMap';
 import { QrCameraScannerModal } from './QrCameraScannerModal';
 import { ReceiptPreviewModal } from './ReceiptPreviewModal';
+import { StaffPaymentQrPanel } from './StaffPaymentQrPanel';
 
 interface AgentPortalModuleProps {
   lang: Language;
@@ -55,7 +64,9 @@ interface AgentPortalModuleProps {
   movements: StockMovement[];
   stations: Station[];
   products: Product[];
+  reviews?: OrderReview[];
   settings: SystemSettings;
+  promotions?: Promotion[];
   googleMapsApiKey?: string;
 }
 
@@ -70,10 +81,13 @@ export function AgentPortalModule({
   movements,
   stations,
   products,
+  reviews = [],
   settings,
+  promotions = [],
   googleMapsApiKey = '',
 }: AgentPortalModuleProps) {
-  const [tab, setTab] = useState<'orders' | 'stock' | 'qr'>('orders');
+  const [tab, setTab] = useState<'orders' | 'stock' | 'reports' | 'qr'>('orders');
+  const [reportPeriod, setReportPeriod] = useState<'today' | '7d' | 'all'>('7d');
   const [etaMinutes, setEtaMinutes] = useState(25);
   const [qrInput, setQrInput] = useState('');
   const [purchaseAmount, setPurchaseAmount] = useState(54000);
@@ -89,6 +103,7 @@ export function AgentPortalModule({
   const [receiptOrder, setReceiptOrder] = useState<GasOrder | null>(null);
   const [sharingOrderId, setSharingOrderId] = useState<string | null>(null);
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+  const [feedback, setFeedback] = useState('');
   const watchIdRef = useRef<number | null>(null);
   const lastPushMsRef = useRef<number>(0);
   const deliveriesRef = useRef(deliveries);
@@ -205,66 +220,107 @@ export function AgentPortalModule({
 
   const gasProducts = products.filter((p) => p.roleScope === 'gas' || p.roleScope === 'all');
 
+  const lowStockItems = useMemo(
+    () => inventory.filter((item) => item.quantityOnHand <= (item.reorderLevel || 10)),
+    [inventory]
+  );
+
+  const toMillis = (ts: unknown): number => {
+    if (!ts) return 0;
+    if (typeof ts === 'number') return ts;
+    if (typeof ts === 'string') {
+      const parsed = Date.parse(ts);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+    return 0;
+  };
+
+  const reportOrders = useMemo(() => {
+    if (reportPeriod === 'all') return orders;
+    const now = new Date();
+    const cutoff =
+      reportPeriod === 'today'
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        : Date.now() - 7 * 24 * 60 * 60 * 1000;
+    return orders.filter((o) => {
+      const ms = toMillis(o.createdAt);
+      return ms === 0 ? true : ms >= cutoff;
+    });
+  }, [orders, reportPeriod]);
+
   const handleOrderStatus = async (order: GasOrder, nextStatus: OrderStatus) => {
     setBusy(true);
+    setFeedback('');
     try {
-      await updateDoc(doc(db, 'gas_orders', order.id), {
-        status: nextStatus,
-        agentId: order.agentId || user.uid,
-        updatedAt: serverTimestamp(),
+      const deliveryCreate =
+        nextStatus === 'dispatched'
+          ? {
+              id: makeId('del'),
+              data: {
+                orderId: order.id,
+                orderNumber: order.orderNumber,
+                customerId: order.customerId,
+                agentUid: user.uid,
+                driverName: driverName.trim() || 'OILCOM Rider',
+                driverPhone: user.phone || '+255 700 000 000',
+                vehiclePlate: vehiclePlate.trim() || 'OILCOM-01',
+                status: 'en_route',
+                etaMinutes: Math.max(5, Number(etaMinutes) || 25),
+              },
+            }
+          : undefined;
+
+      if (nextStatus === 'delivered' && sharingOrderId === order.id) {
+        stopGpsSharing();
+      }
+
+      const deliveryCompleteId =
+        nextStatus === 'delivered'
+          ? deliveries.find((d) => d.orderId === order.id && d.status !== 'delivered')?.id
+          : undefined;
+
+      const agentUpdate =
+        nextStatus === 'delivered' && agentProfile
+          ? {
+              agentId: agentProfile.id,
+              totalSalesTzs: (agentProfile.totalSalesTzs || 0) + order.totalTzs,
+              totalCommissionTzs:
+                (agentProfile.totalCommissionTzs || 0) +
+                Math.round((order.totalTzs * (agentProfile.commissionRatePct || 4)) / 100),
+            }
+          : undefined;
+
+      const res = await completeOrderWithRewards({
+        order,
+        nextStatus,
+        extraOrderUpdates: {
+          agentId: order.agentId || user.uid,
+        },
+        deliveryCreate,
+        deliveryCompleteId,
+        agentUpdate,
+        settings,
+        promotions,
+        actorUid: user.uid,
+        sourceLabel: agentProfile?.businessName || 'OILCOM Agent',
+        notifyCustomer: {
+          titleSw: `Oda ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
+          titleEn: `Order ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
+          bodySw: `Hali ya oda yako imesasishwa kuwa ${nextStatus}.`,
+          bodyEn: `Your order status was updated to ${nextStatus}.`,
+        },
       });
 
-      if (nextStatus === 'dispatched') {
-        const delId = makeId('del');
-        await setDoc(doc(db, 'deliveries', delId), {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          customerId: order.customerId,
-          agentUid: user.uid,
-          driverName: driverName.trim() || 'OILCOM Rider',
-          driverPhone: user.phone || '+255 700 000 000',
-          vehiclePlate: vehiclePlate.trim() || 'OILCOM-01',
-          status: 'en_route',
-          etaMinutes: Math.max(5, Number(etaMinutes) || 25),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      if (nextStatus === 'delivered') {
-        if (sharingOrderId === order.id) {
-          stopGpsSharing();
-        }
-        const existingDel = deliveries.find(
-          (d) => d.orderId === order.id && d.status !== 'delivered'
-        );
-        if (existingDel) {
-          await updateDoc(doc(db, 'deliveries', existingDel.id), {
-            status: 'delivered',
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      if (nextStatus === 'delivered' && agentProfile) {
-        const comm = Math.round(
-          (order.totalTzs * (agentProfile.commissionRatePct || 4)) / 100
-        );
-        await updateDoc(doc(db, 'agents', agentProfile.id), {
-          totalSalesTzs: (agentProfile.totalSalesTzs || 0) + order.totalTzs,
-          totalCommissionTzs: (agentProfile.totalCommissionTzs || 0) + comm,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await createNotification({
-        userId: order.customerId,
-        titleSw: `Oda ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
-        titleEn: `Order ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
-        bodySw: `Hali ya oda yako imesasishwa kuwa ${nextStatus}.`,
-        bodyEn: `Your order status was updated to ${nextStatus}.`,
-        category: 'order',
-      });
+      setFeedback(
+        res.pointsAwarded > 0
+          ? `${order.orderNumber} -> ${nextStatus.toUpperCase()} (+${res.pointsAwarded} ${
+              lang === 'sw' ? 'pointi za mteja' : 'customer pts'
+            })`
+          : `${order.orderNumber} -> ${nextStatus.toUpperCase()}`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `gas_orders/${order.id}`);
     } finally {
@@ -438,12 +494,53 @@ export function AgentPortalModule({
         </div>
       </div>
 
+      {feedback && (
+        <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-xs text-blue-900 dark:text-blue-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      {lowStockItems.length > 0 && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-[#F5B800] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-bold text-amber-950 dark:text-amber-200">
+                {lang === 'sw'
+                  ? 'Tahadhari ya Hisa Chini (Low Stock)'
+                  : 'Low Cylinder Stock Alert'}
+              </p>
+              <p className="text-amber-800 dark:text-amber-300 mt-0.5">
+                {lowStockItems
+                  .map(
+                    (i) =>
+                      `${i.productName}: ${i.quantityOnHand} (min ${i.reorderLevel || 10})`
+                  )
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setStockProdId(lowStockItems[0].productId);
+              setTab('stock');
+            }}
+            className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {lang === 'sw' ? 'Jaza Hisa' : 'Restock'}
+          </button>
+        </div>
+      )}
+
       {/* Tabs */}
-      <div className="grid grid-cols-3 sm:inline-flex gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-blue-950/60 w-full sm:w-fit">
+      <div className="grid grid-cols-2 sm:inline-flex gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-blue-950/60 w-full sm:w-fit">
         {(
           [
             ['orders', t(lang, 'incomingOrders')],
             ['stock', t(lang, 'inventoryStock')],
+            ['reports', lang === 'sw' ? 'Ripoti & Maoni' : 'Sales & Reviews'],
             ['qr', t(lang, 'qrScanner')],
           ] as const
         ).map(([k, label]) => (
@@ -518,6 +615,9 @@ export function AgentPortalModule({
                     <div className="min-w-0">
                       <p className="font-mono-num text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800]">
                         {ord.orderNumber} · {ord.status.toUpperCase()}
+                        {ord.rewardsAwarded && (ord.rewardsPointsAwarded || 0) > 0
+                          ? ` · +${ord.rewardsPointsAwarded} pts`
+                          : ''}
                       </p>
                       <p className="font-semibold text-sm text-neutral-900 dark:text-white mt-0.5 truncate">
                         {ord.customerName} — {ord.itemsSummary}
@@ -525,6 +625,17 @@ export function AgentPortalModule({
                       <p className="text-xs text-neutral-500 truncate">
                         {ord.deliveryAddress} · {formatTzs(ord.totalTzs)}
                       </p>
+                      {(() => {
+                        const ordRev = reviews.find((r) => r.orderId === ord.id);
+                        if (!ordRev) return null;
+                        return (
+                          <p className="text-[11px] text-neutral-600 dark:text-neutral-300 flex items-center gap-1 mt-0.5">
+                            <Star className="w-3 h-3 text-[#F5B800] fill-[#F5B800] shrink-0" />
+                            <span className="font-mono-num font-bold">{ordRev.rating}/5</span>
+                            {ordRev.comment ? <span className="truncate">· “{ordRev.comment}”</span> : null}
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="flex flex-wrap gap-2 w-full sm:w-auto shrink-0">
                       {ord.status !== 'cancelled' && (
@@ -697,17 +808,37 @@ export function AgentPortalModule({
             </button>
 
             <div className="pt-3 border-t border-neutral-100 dark:border-blue-950 space-y-2">
-              {inventory.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between text-xs py-1 gap-2"
-                >
-                  <span className="font-medium truncate">{item.productName}</span>
-                  <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] shrink-0">
-                    {item.quantityOnHand} units
-                  </span>
-                </div>
-              ))}
+              {inventory.map((item) => {
+                const isLow = item.quantityOnHand <= (item.reorderLevel || 10);
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between text-xs py-1 gap-2"
+                  >
+                    <span className="font-medium truncate">{item.productName}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          isLow
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-neutral-500 dark:text-neutral-400'
+                        }`}
+                      >
+                        {isLow
+                          ? lang === 'sw'
+                            ? 'Hisa Chini'
+                            : 'Low Stock'
+                          : lang === 'sw'
+                            ? 'Inatosha'
+                            : 'In Stock'}
+                      </span>
+                      <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                        {item.quantityOnHand} units
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </form>
 
@@ -738,11 +869,194 @@ export function AgentPortalModule({
         </div>
       )}
 
+      {tab === 'reports' && (() => {
+        const activeOrders = reportOrders.filter((o) => o.status !== 'cancelled');
+        const deliveredOrders = activeOrders.filter((o) => o.status === 'delivered');
+        const revTzs = activeOrders.reduce((s, o) => s + o.totalTzs, 0);
+        const commRate = agentProfile?.commissionRatePct ?? 4.5;
+        const estCommTzs = Math.round(
+          (deliveredOrders.reduce((s, o) => s + o.totalTzs, 0) * commRate) / 100
+        );
+        const totalUnits = inventory.reduce((s, i) => s + i.quantityOnHand, 0);
+        const avgRating =
+          reviews.length > 0
+            ? (reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)
+            : '—';
+
+        const handleDownloadCsv = () => {
+          const rows = [
+            ['OrderNumber', 'Customer', 'Status', 'PaymentStatus', 'TotalTZS', 'PointsAwarded', 'Date'],
+            ...reportOrders.map((o) => [
+              o.orderNumber,
+              o.customerName,
+              o.status,
+              o.paymentStatus,
+              String(o.totalTzs),
+              String(o.rewardsPointsAwarded || 0),
+              formatTimestamp(o.createdAt),
+            ]),
+          ];
+          const csv = rows
+            .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+            .join('\n');
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `oilcom-agent-report-${reportPeriod}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-blue-950/60 w-fit">
+                {(['today', '7d', 'all'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setReportPeriod(p)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                      reportPeriod === p
+                        ? 'bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-[#F5B800]'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    {p === 'today'
+                      ? lang === 'sw'
+                        ? 'Leo'
+                        : 'Today'
+                      : p === '7d'
+                        ? lang === 'sw'
+                          ? 'Siku 7'
+                          : '7 Days'
+                        : lang === 'sw'
+                          ? 'Zote'
+                          : 'All Time'}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadCsv}
+                  className="px-3.5 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#F5B800]" />
+                  <span>{lang === 'sw' ? 'Pakua CSV' : 'Download CSV'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-blue-900 text-xs font-semibold text-neutral-800 dark:text-neutral-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{lang === 'sw' ? 'Chapisha Ripoti' : 'Print Report'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Mauzo ya Kipindi' : 'Period Revenue'}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white mt-0.5 truncate">
+                  {formatTzs(revTzs)}
+                </p>
+                <p className="text-[11px] text-neutral-500 font-mono-num mt-0.5">
+                  {deliveredOrders.length}/{activeOrders.length}{' '}
+                  {lang === 'sw' ? 'zimefika' : 'delivered'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? `Kamisheni (${commRate}%)` : `Commission (${commRate}%)`}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-[#0B2A6F] dark:text-[#F5B800] mt-0.5 truncate">
+                  {formatTzs(estCommTzs)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Mitungi Iliyopo' : 'Stock On Hand'}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white mt-0.5">
+                  {totalUnits} units
+                </p>
+                <p className="text-[11px] text-neutral-500 font-mono-num mt-0.5">
+                  {lowStockItems.length} {lang === 'sw' ? 'hisa chini' : 'low stock'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Ukadiriaji wa Wateja' : 'Service Rating'}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white mt-0.5 flex items-center gap-1.5">
+                  <Star className="w-4 h-4 text-[#F5B800] fill-[#F5B800]" />
+                  <span>{avgRating} / 5</span>
+                </p>
+                <p className="text-[11px] text-neutral-500 font-mono-num mt-0.5">
+                  {reviews.length} {lang === 'sw' ? 'maoni' : 'reviews'}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3">
+              <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#F5B800] shrink-0" />
+                <span>
+                  {lang === 'sw' ? 'Maoni & Tathmini za Wateja' : 'Customer Reviews & Feedback'}
+                </span>
+              </h3>
+              {reviews.length === 0 ? (
+                <p className="text-xs text-neutral-500 py-8 text-center">
+                  {lang === 'sw'
+                    ? 'Bado hakuna tathmini za wateja kwenye oda zako.'
+                    : 'No customer reviews submitted for your orders yet.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-neutral-100 dark:divide-blue-950 text-xs">
+                  {reviews.map((rev) => (
+                    <div key={rev.id} className="py-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-neutral-900 dark:text-white truncate">
+                          {rev.customerName} · {rev.orderNumber}
+                        </span>
+                        <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] inline-flex items-center gap-1 shrink-0">
+                          <Star className="w-3.5 h-3.5 text-[#F5B800] fill-[#F5B800]" />
+                          {rev.rating}/5
+                        </span>
+                      </div>
+                      {rev.comment && (
+                        <p className="text-neutral-600 dark:text-neutral-400">
+                          “{rev.comment}”
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {tab === 'qr' && (
-        <form
-          onSubmit={handleVerifyCustomerQr}
-          className="max-w-xl rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5 sm:space-y-4"
-        >
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+          <StaffPaymentQrPanel
+            lang={lang}
+            stationId={agentProfile?.stationId || ''}
+            stationName={agentProfile?.businessName || user.fullName || 'OILCOM Agent'}
+            defaultOrderType="gas"
+            pendingOrders={orders}
+          />
+
+          <form
+            onSubmit={handleVerifyCustomerQr}
+            className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5 sm:space-y-4"
+          >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display font-bold text-base sm:text-lg flex items-center gap-2">
               <QrCode className="w-5 h-5 text-[#F5B800] shrink-0" />
@@ -810,7 +1124,8 @@ export function AgentPortalModule({
               );
             }}
           />
-        </form>
+          </form>
+        </div>
       )}
 
       <ReceiptPreviewModal

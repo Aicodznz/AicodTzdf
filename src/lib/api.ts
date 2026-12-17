@@ -175,3 +175,139 @@ export async function verifySandboxCallback(params: {
     verifiedAt: string;
   }>(res, 'Callback verification failed.');
 }
+
+export interface VerifiedPaymentQr {
+  verified: boolean;
+  qrToken: string;
+  issuerUid: string;
+  amountTzs: number;
+  stationId: string;
+  stationName: string;
+  orderId: string;
+  orderNumber: string;
+  orderType: 'fuel' | 'gas';
+  provider: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+  description: string;
+  nonce: string;
+  expiresAt: number;
+}
+
+export async function issuePaymentQr(params: {
+  amountTzs: number;
+  stationId?: string;
+  stationName?: string;
+  orderId?: string;
+  orderNumber?: string;
+  orderType?: 'fuel' | 'gas';
+  provider?: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+  description?: string;
+}): Promise<{
+  qrToken: string;
+  expiresAt: number;
+  nonce: string;
+  amountTzs: number;
+}> {
+  const headers = await getBearerHeaders();
+  const res = await fetch('/api/payments/qr-issue', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<{
+    qrToken: string;
+    expiresAt: number;
+    nonce: string;
+    amountTzs: number;
+  }>(res, 'Failed to generate Payment QR.');
+}
+
+export async function verifyPaymentQr(qrToken: string): Promise<VerifiedPaymentQr> {
+  const headers = await getBearerHeaders();
+  const res = await fetch('/api/payments/qr-verify', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ qrToken }),
+  });
+  return parseJsonResponse<VerifiedPaymentQr>(res, 'Invalid or expired Payment QR.');
+}
+
+export async function inspectCustomerQrForPayment(qrToken: string): Promise<{
+  verified: boolean;
+  customerUid: string;
+  customerCode: string;
+  expiresAt: number;
+}> {
+  const headers = await getBearerHeaders();
+  const res = await fetch('/api/payments/customer-qr-inspect', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ qrToken }),
+  });
+  return parseJsonResponse<{
+    verified: boolean;
+    customerUid: string;
+    customerCode: string;
+    expiresAt: number;
+  }>(res, 'Customer QR verification failed.');
+}
+
+export interface SandboxUssdPushSession {
+  mode: 'SANDBOX_TEST';
+  sandboxRef: string;
+  provider: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+  carrierName: string;
+  ussdCode: string;
+  promptTitleSw: string;
+  promptTitleEn: string;
+  phone: string;
+  amountTzs: number;
+  refCode: string;
+  stationName: string;
+  callbackSignature: string;
+  issuedAt: number;
+}
+
+export async function initiateSandboxUssdPush(params: {
+  provider: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+  phone: string;
+  amountTzs: number;
+  refCode: string;
+  stationName?: string;
+}): Promise<SandboxUssdPushSession> {
+  const headers = await getBearerHeaders();
+  const res = await fetch('/api/payments/ussd-push-initiate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<SandboxUssdPushSession>(res, 'Failed to initiate USSD Push.');
+}
+
+export async function confirmSandboxUssdPush(params: {
+  sandboxRef: string;
+  refCode: string;
+  amountTzs: number;
+  pin: string;
+  callbackSignature: string;
+}): Promise<{
+  verified: boolean;
+  mode: 'SANDBOX_TEST';
+  sandboxRef: string;
+  status: 'pin_confirmed';
+  confirmedAt: string;
+}> {
+  const headers = await getBearerHeaders();
+  const res = await fetch('/api/payments/ussd-push-confirm', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<{
+    verified: boolean;
+    mode: 'SANDBOX_TEST';
+    sandboxRef: string;
+    status: 'pin_confirmed';
+    confirmedAt: string;
+  }>(res, 'USSD PIN confirmation failed.');
+}
+

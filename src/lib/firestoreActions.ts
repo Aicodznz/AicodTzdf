@@ -1,11 +1,16 @@
 import {
   arrayUnion,
+  collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  increment,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -31,10 +36,13 @@ import type {
   OrderStatus,
   PaymentProvider,
   PaymentStatus,
+  Promotion,
   ProvisionedRole,
+  ReferralCodeRecord,
   RoleProvision,
   Station,
   StationStaffRole,
+  SystemSettings,
 } from '../types/oilcom';
 
 export function makeId(prefix: string): string {
@@ -466,27 +474,499 @@ export async function submitRewardRedemption(params: {
   });
 }
 
+export function computeTierForPoints(
+  lifetimePoints: number
+): 'Bronze' | 'Silver' | 'Gold' | 'Camel VIP' {
+  if (lifetimePoints >= 5000) return 'Camel VIP';
+  if (lifetimePoints >= 2000) return 'Gold';
+  if (lifetimePoints >= 500) return 'Silver';
+  return 'Bronze';
+}
+
+export function calculateOrderRewardPoints(params: {
+  totalTzs: number;
+  settings?: Pick<SystemSettings, 'pointsPer1000Tzs'>;
+  promotions?: Promotion[];
+}): { points: number; multiplier: number; promoTitleSw?: string; promoTitleEn?: string } {
+  const rate = Math.max(0, Number(params.settings?.pointsPer1000Tzs ?? 10));
+  const safeTotal = Math.max(0, Number(params.totalTzs || 0));
+  const basePoints = Math.floor((safeTotal / 1000) * rate);
+  if (basePoints <= 0) {
+    return { points: 0, multiplier: 1 };
+  }
+
+  let bestMultiplier = 1;
+  let bestPromo: Promotion | undefined;
+  for (const promo of params.promotions || []) {
+    if (promo.active === false) continue;
+    const minSpend = Number(promo.minSpendTzs || 0);
+    const mult = Number(promo.pointsMultiplier || 1);
+    if (safeTotal >= minSpend && mult > bestMultiplier) {
+      bestMultiplier = mult;
+      bestPromo = promo;
+    }
+  }
+
+  return {
+    points: Math.max(0, Math.round(basePoints * bestMultiplier)),
+    multiplier: bestMultiplier,
+    promoTitleSw: bestPromo?.titleSw,
+    promoTitleEn: bestPromo?.titleEn,
+  };
+}
+
+async function resolveSettingsAndPromotions(
+  settings?: SystemSettings,
+  promotions?: Promotion[]
+): Promise<{ settings: SystemSettings; promotions: Promotion[] }> {
+  let resolvedSettings = settings;
+  let resolvedPromotions = promotions;
+
+  if (!resolvedSettings) {
+    try {
+      const sSnap = await getDoc(doc(db, 'system_settings', 'global'));
+      if (sSnap.exists()) {
+        resolvedSettings = sSnap.data() as SystemSettings;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  if (!resolvedPromotions) {
+    try {
+      const pSnap = await getDocs(
+        query(collection(db, 'promotions'), where('active', '==', true))
+      );
+      resolvedPromotions = pSnap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Promotion, 'id'>),
+      }));
+    } catch {
+      resolvedPromotions = [];
+    }
+  }
+
+  return {
+    settings: resolvedSettings || {
+      pointsPer1000Tzs: 10,
+      pointRedemptionValueTzs: 10,
+      gasCancelWindowMinutes: 30,
+      sandboxModeEnabled: true,
+    },
+    promotions: resolvedPromotions || [],
+  };
+}
+
+export async function completeOrderWithRewards(params: {
+  order: GasOrder;
+  nextStatus: OrderStatus;
+  extraOrderUpdates?: Record<string, unknown>;
+  deliveryCreate?: { id: string; data: Record<string, unknown> };
+  deliveryCompleteId?: string;
+  agentUpdate?: {
+    agentId: string;
+    totalSalesTzs: number;
+    totalCommissionTzs: number;
+  };
+  settings?: SystemSettings;
+  promotions?: Promotion[];
+  actorUid?: string;
+  sourceLabel?: string;
+  notifyCustomer?: {
+    titleSw: string;
+    titleEn: string;
+    bodySw: string;
+    bodyEn: string;
+  };
+}): Promise<{ pointsAwarded: number }> {
+  const { order, nextStatus, extraOrderUpdates } = params;
+  const resolvedPaymentStatus =
+    nextStatus === 'delivered'
+      ? 'successful'
+      : ((extraOrderUpdates?.paymentStatus as PaymentStatus | undefined) ??
+        order.paymentStatus);
+
+  const shouldTryCredit =
+    !order.rewardsAwarded &&
+    (nextStatus === 'delivered' || resolvedPaymentStatus === 'successful');
+
+  let pointsAwarded = 0;
+  let multiplier = 1;
+
+  const batch = writeBatch(db);
+  const orderPatch: Record<string, unknown> = {
+    ...(extraOrderUpdates || {}),
+    status: nextStatus,
+    paymentStatus: resolvedPaymentStatus,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (shouldTryCredit) {
+    const resolved = await resolveSettingsAndPromotions(
+      params.settings,
+      params.promotions
+    );
+    const calc = calculateOrderRewardPoints({
+      totalTzs: order.totalTzs,
+      settings: resolved.settings,
+      promotions: resolved.promotions,
+    });
+    if (calc.points > 0) {
+      const rtxId = `rtx_ord_${order.id}`.slice(0, 128);
+      const [accSnap, rtxSnap] = await Promise.all([
+        getDoc(doc(db, 'rewards_accounts', order.customerId)),
+        getDoc(doc(db, 'rewards_transactions', rtxId)),
+      ]);
+      if (accSnap.exists() && !rtxSnap.exists()) {
+        const accData = accSnap.data() as {
+          customerCode?: string;
+          lifetimePoints?: number;
+        };
+        const nextLife = (accData.lifetimePoints || 0) + calc.points;
+        const nextTier = computeTierForPoints(nextLife);
+        pointsAwarded = calc.points;
+        multiplier = calc.multiplier;
+
+        orderPatch.rewardsAwarded = true;
+        orderPatch.rewardsPointsAwarded = pointsAwarded;
+
+        batch.update(doc(db, 'rewards_accounts', order.customerId), {
+          pointsBalance: increment(pointsAwarded),
+          lifetimePoints: increment(pointsAwarded),
+          tier: nextTier,
+          updatedAt: serverTimestamp(),
+        });
+
+        const label = params.sourceLabel ? `${params.sourceLabel} · ` : '';
+        const multTag = multiplier > 1 ? ` (${multiplier}x Promo)` : '';
+        batch.set(doc(db, 'rewards_transactions', rtxId), {
+          userId: order.customerId,
+          customerCode:
+            accData.customerCode ||
+            `OIL-${order.customerId.slice(0, 6).toUpperCase()}`,
+          type: 'earn',
+          points: pointsAwarded,
+          description: `${label}Order ${order.orderNumber}${multTag}`.slice(0, 200),
+          ...(order.stationId ? { stationId: order.stationId.slice(0, 128) } : {}),
+          status: 'completed',
+          processedBy: (
+            params.actorUid ||
+            auth.currentUser?.uid ||
+            'system'
+          ).slice(0, 128),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  batch.update(doc(db, 'gas_orders', order.id), orderPatch);
+
+  if (params.deliveryCreate) {
+    batch.set(doc(db, 'deliveries', params.deliveryCreate.id), {
+      ...params.deliveryCreate.data,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (params.deliveryCompleteId) {
+    batch.update(doc(db, 'deliveries', params.deliveryCompleteId), {
+      status: 'delivered',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (params.agentUpdate) {
+    batch.update(doc(db, 'agents', params.agentUpdate.agentId), {
+      totalSalesTzs: params.agentUpdate.totalSalesTzs,
+      totalCommissionTzs: params.agentUpdate.totalCommissionTzs,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gas_orders/${order.id}`);
+  }
+
+  if (params.notifyCustomer) {
+    await createNotification({
+      userId: order.customerId,
+      titleSw: params.notifyCustomer.titleSw,
+      titleEn: params.notifyCustomer.titleEn,
+      bodySw: params.notifyCustomer.bodySw,
+      bodyEn: params.notifyCustomer.bodyEn,
+      category: 'order',
+    });
+  }
+
+  if (pointsAwarded > 0) {
+    await createNotification({
+      userId: order.customerId,
+      titleSw: `Umepata Pointi +${pointsAwarded}!`,
+      titleEn: `Earned +${pointsAwarded} OILCOM Points!`,
+      bodySw: `Oda ${order.orderNumber} imeongeza pointi +${pointsAwarded}${multiplier > 1 ? ` (${multiplier}x Promo)` : ''} kwenye akaunti yako.`,
+      bodyEn: `Order ${order.orderNumber} credited +${pointsAwarded} points${multiplier > 1 ? ` (${multiplier}x Promo)` : ''} to your rewards balance.`,
+      category: 'rewards',
+    });
+  }
+
+  return { pointsAwarded };
+}
+
 export async function settleSandboxPaymentInFirestore(params: {
   paymentId: string;
   orderId?: string;
   orderKind?: 'gas' | 'fuel';
   newStatus: PaymentStatus;
   verified: boolean;
-}): Promise<void> {
+  settings?: SystemSettings;
+  promotions?: Promotion[];
+}): Promise<{ pointsAwarded: number }> {
+  let pointsAwarded = 0;
+  let multiplier = 1;
+  let customerIdForNotif = '';
+  let orderNumberForNotif = '';
+
   try {
-    await updateDoc(doc(db, 'payments', params.paymentId), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'payments', params.paymentId), {
       status: params.newStatus,
       callbackVerified: params.verified,
       updatedAt: serverTimestamp(),
     });
+
     if (params.orderId && (params.orderKind === 'gas' || params.orderKind === 'fuel')) {
-      await updateDoc(doc(db, 'gas_orders', params.orderId), {
+      const orderRef = doc(db, 'gas_orders', params.orderId);
+      const orderPatch: Record<string, unknown> = {
         paymentStatus: params.newStatus,
         updatedAt: serverTimestamp(),
-      });
+      };
+
+      if (params.newStatus === 'successful') {
+        const orderSnap = await getDoc(orderRef);
+        if (orderSnap.exists()) {
+          const ord = orderSnap.data() as Omit<GasOrder, 'id'>;
+          if (!ord.rewardsAwarded) {
+            const resolved = await resolveSettingsAndPromotions(
+              params.settings,
+              params.promotions
+            );
+            const calc = calculateOrderRewardPoints({
+              totalTzs: ord.totalTzs,
+              settings: resolved.settings,
+              promotions: resolved.promotions,
+            });
+            if (calc.points > 0) {
+              const rtxId = `rtx_ord_${params.orderId}`.slice(0, 128);
+              const [accSnap, rtxSnap] = await Promise.all([
+                getDoc(doc(db, 'rewards_accounts', ord.customerId)),
+                getDoc(doc(db, 'rewards_transactions', rtxId)),
+              ]);
+              if (accSnap.exists() && !rtxSnap.exists()) {
+                const accData = accSnap.data() as {
+                  customerCode?: string;
+                  lifetimePoints?: number;
+                };
+                const nextLife = (accData.lifetimePoints || 0) + calc.points;
+                pointsAwarded = calc.points;
+                multiplier = calc.multiplier;
+                customerIdForNotif = ord.customerId;
+                orderNumberForNotif = ord.orderNumber;
+
+                orderPatch.rewardsAwarded = true;
+                orderPatch.rewardsPointsAwarded = pointsAwarded;
+
+                batch.update(doc(db, 'rewards_accounts', ord.customerId), {
+                  pointsBalance: increment(pointsAwarded),
+                  lifetimePoints: increment(pointsAwarded),
+                  tier: computeTierForPoints(nextLife),
+                  updatedAt: serverTimestamp(),
+                });
+
+                const multTag = multiplier > 1 ? ` (${multiplier}x Promo)` : '';
+                batch.set(doc(db, 'rewards_transactions', rtxId), {
+                  userId: ord.customerId,
+                  customerCode:
+                    accData.customerCode ||
+                    `OIL-${ord.customerId.slice(0, 6).toUpperCase()}`,
+                  type: 'earn',
+                  points: pointsAwarded,
+                  description: `Order ${ord.orderNumber}${multTag}`.slice(0, 200),
+                  ...(ord.stationId ? { stationId: ord.stationId.slice(0, 128) } : {}),
+                  status: 'completed',
+                  processedBy: (auth.currentUser?.uid || 'system').slice(0, 128),
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+          }
+        }
+      }
+
+      batch.update(orderRef, orderPatch);
     }
+
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `payments/${params.paymentId}`);
+  }
+
+  if (pointsAwarded > 0 && customerIdForNotif) {
+    await createNotification({
+      userId: customerIdForNotif,
+      titleSw: `Umepata Pointi +${pointsAwarded}!`,
+      titleEn: `Earned +${pointsAwarded} OILCOM Points!`,
+      bodySw: `Malipo ya oda ${orderNumberForNotif} yamethibitishwa na umepewa pointi +${pointsAwarded}${multiplier > 1 ? ` (${multiplier}x Promo)` : ''}.`,
+      bodyEn: `Payment for order ${orderNumberForNotif} settled — +${pointsAwarded} points${multiplier > 1 ? ` (${multiplier}x Promo)` : ''} credited.`,
+      category: 'rewards',
+    });
+  }
+
+  return { pointsAwarded };
+}
+
+export async function claimReferralCodeWithBonus(params: {
+  userId: string;
+  customerCode: string;
+  referralCodeInput: string;
+}): Promise<{ referrerUid: string; code: string; bonusPoints: number }> {
+  const code = params.referralCodeInput.trim().toUpperCase().slice(0, 32);
+  if (!/^[A-Z0-9\-]{4,32}$/.test(code)) {
+    throw new Error('Weka msimbo sahihi (mfano CAMEL-XXXXX) / Enter a valid referral code.');
+  }
+
+  const refSnap = await getDoc(doc(db, 'referral_codes', code));
+  if (!refSnap.exists()) {
+    throw new Error('Msimbo wa mwaliko haujapatikana / Referral code not found.');
+  }
+  const refData = refSnap.data() as ReferralCodeRecord;
+  if (refData.ownerUid === params.userId) {
+    throw new Error('Huwezi kutumia msimbo wako mwenyewe / You cannot claim your own referral code.');
+  }
+
+  const [profSnap, myAccSnap, existingTxSnap] = await Promise.all([
+    getDoc(doc(db, 'customer_profiles', params.userId)),
+    getDoc(doc(db, 'rewards_accounts', params.userId)),
+    getDoc(doc(db, 'rewards_transactions', `ref_in_${params.userId}`)),
+  ]);
+
+  if (profSnap.exists() && (profSnap.data() as { referredBy?: string }).referredBy) {
+    throw new Error('Tayari umeshaunganisha msimbo wa mwaliko / Referral already claimed.');
+  }
+  if (existingTxSnap.exists()) {
+    throw new Error('Bonasi ya mwaliko tayari imeshatolewa / Referral bonus already claimed.');
+  }
+
+  const curLife = (myAccSnap.data() as { lifetimePoints?: number } | undefined)?.lifetimePoints || 0;
+  const nextTier = computeTierForPoints(curLife + 100);
+  const myCustomerCode = params.customerCode || `OIL-${params.userId.slice(0, 6).toUpperCase()}`;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'customer_profiles', params.userId), {
+    referredBy: code,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'rewards_accounts', params.userId), {
+    pointsBalance: increment(100),
+    lifetimePoints: increment(100),
+    tier: nextTier,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'rewards_accounts', refData.ownerUid), {
+    pointsBalance: increment(100),
+    lifetimePoints: increment(100),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'rewards_transactions', `ref_in_${params.userId}`), {
+    userId: params.userId,
+    customerCode: myCustomerCode,
+    type: 'referral_bonus',
+    points: 100,
+    description: `Referral welcome bonus (${code})`.slice(0, 200),
+    status: 'completed',
+    processedBy: params.userId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'rewards_transactions', `ref_out_${params.userId}`), {
+    userId: refData.ownerUid,
+    customerCode: refData.customerCode || 'OILCOM',
+    type: 'referral_bonus',
+    points: 100,
+    description: `Friend referral bonus (${myCustomerCode})`.slice(0, 200),
+    status: 'completed',
+    processedBy: params.userId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `referral_codes/${code}`);
+  }
+
+  await Promise.all([
+    createNotification({
+      userId: params.userId,
+      titleSw: 'Bonasi ya Mwaliko +100 Pointi!',
+      titleEn: 'Referral Welcome Bonus +100 Pts!',
+      bodySw: `Umeunganisha msimbo ${code} na kupata pointi +100 za OILCOM Rewards.`,
+      bodyEn: `Linked code ${code} and earned +100 OILCOM Rewards points.`,
+      category: 'rewards',
+    }),
+    createNotification({
+      userId: refData.ownerUid,
+      titleSw: 'Rafiki Amejiunga: +100 Pointi!',
+      titleEn: 'Friend Joined: +100 Bonus Points!',
+      bodySw: `Mteja ${myCustomerCode} ametumia msimbo wako ${code}. Umepata pointi +100!`,
+      bodyEn: `Customer ${myCustomerCode} used your referral code ${code}. You earned +100 pts!`,
+      category: 'rewards',
+    }),
+  ]);
+
+  return { referrerUid: refData.ownerUid, code, bonusPoints: 100 };
+}
+
+export async function submitOrderReview(params: {
+  order: GasOrder;
+  rating: number;
+  comment?: string;
+  stationName?: string;
+}): Promise<void> {
+  const safeRating = Math.max(1, Math.min(5, Math.round(params.rating)));
+  const cleanComment = (params.comment || '').trim().slice(0, 400);
+
+  const payload: Record<string, unknown> = {
+    orderId: params.order.id,
+    orderNumber: params.order.orderNumber,
+    customerId: params.order.customerId,
+    customerName: (params.order.customerName || 'Mteja wa OILCOM').slice(0, 120),
+    orderKind: params.order.orderKind,
+    rating: safeRating,
+    createdAt: serverTimestamp(),
+  };
+
+  if (params.order.stationId) payload.stationId = params.order.stationId.slice(0, 128);
+  if (params.stationName) payload.stationName = params.stationName.slice(0, 120);
+  if (params.order.stationManagerUid) {
+    payload.stationManagerUid = params.order.stationManagerUid.slice(0, 128);
+  }
+  if (params.order.agentId) payload.agentId = params.order.agentId.slice(0, 128);
+  if (params.order.attendantUid) {
+    payload.attendantUid = params.order.attendantUid.slice(0, 128);
+  }
+  if (cleanComment) payload.comment = cleanComment;
+
+  try {
+    await setDoc(doc(db, 'order_reviews', params.order.id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `order_reviews/${params.order.id}`);
   }
 }
 
@@ -1451,3 +1931,82 @@ export async function upsertDeliveryLiveLocation(params: {
   }
   return delId;
 }
+
+export async function recordQrUssdSandboxPayment(params: {
+  userId: string;
+  orderId?: string;
+  orderNumber?: string;
+  orderType: 'fuel' | 'gas';
+  provider: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+  amountTzs: number;
+  phone: string;
+  stationName?: string;
+  sandboxRef: string;
+  nonce: string;
+}): Promise<{ paymentId: string }> {
+  const paymentId = makeId('pay');
+  const resolvedOrderId = (
+    params.orderId?.trim() || `QRPAY-${params.nonce.slice(0, 10).toUpperCase()}`
+  ).slice(0, 128);
+  const phoneLabel = `${params.phone.trim()}${params.stationName ? ` · ${params.stationName}` : ''}`.slice(
+    0,
+    80
+  );
+
+  try {
+    await setDoc(doc(db, 'payments', paymentId), {
+      orderId: resolvedOrderId,
+      orderType: params.orderType,
+      userId: params.userId,
+      provider: params.provider,
+      amountTzs: Math.max(0, Math.round(params.amountTzs)),
+      phoneOrRef: phoneLabel.length >= 3 ? phoneLabel : 'QR-USSD',
+      sandboxRef: params.sandboxRef.slice(0, 80),
+      mode: 'SANDBOX_TEST',
+      status: 'pending',
+      callbackVerified: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `payments/${paymentId}`);
+  }
+
+  await createNotification({
+    userId: params.userId,
+    titleSw: `USSD Push Imekamilika (${params.sandboxRef})`,
+    titleEn: `USSD Push PIN Confirmed (${params.sandboxRef})`,
+    bodySw: `Ombi la QR TZS ${Math.round(params.amountTzs).toLocaleString()} (${params.provider.replace(/_/g, ' ').toUpperCase()}) limepokelewa kwenye Sandbox. Linasubiri uhakiki wa wakala/admin.`,
+    bodyEn: `QR USSD Push for TZS ${Math.round(params.amountTzs).toLocaleString()} (${params.provider.replace(/_/g, ' ').toUpperCase()}) recorded in Sandbox and awaits final reconciliation.`,
+    category: 'order',
+  });
+
+  return { paymentId };
+}
+
+export async function sendCustomerUssdPushRequest(params: {
+  customerUid: string;
+  customerCode: string;
+  provider: 'mpesa' | 'airtel_money' | 'mixx_by_yas';
+  phone: string;
+  amountTzs: number;
+  sandboxRef: string;
+  stationName: string;
+}): Promise<void> {
+  const providerLabel =
+    params.provider === 'mpesa'
+      ? 'M-Pesa'
+      : params.provider === 'mixx_by_yas'
+        ? 'Mixx by Yas'
+        : 'Airtel Money';
+
+  await createNotification({
+    userId: params.customerUid,
+    titleSw: `Ombi la Malipo (USSD Push) · ${params.stationName}`,
+    titleEn: `Payment Request (USSD Push) · ${params.stationName}`,
+    bodySw: `USSD Push (${providerLabel}) ya TZS ${Math.round(params.amountTzs).toLocaleString()} imetumwa kwenda ${params.phone} (Ref: ${params.sandboxRef}) kwa mteja ${params.customerCode}.`,
+    bodyEn: `${providerLabel} USSD Push for TZS ${Math.round(params.amountTzs).toLocaleString()} sent to ${params.phone} (Ref: ${params.sandboxRef}) for ${params.customerCode}.`,
+    category: 'order',
+  });
+}
+

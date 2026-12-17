@@ -9,6 +9,8 @@
 6. **PII Isolation**: `/users/{userId}` and `/customer_addresses/{addressId}` and `/payments/{paymentId}` restrict `get` and `list` exclusively to the document owner or verified Admin.
 7. **Temporal Integrity**: All `createdAt` fields must equal `request.time` on creation and remain immutable on update; all `updatedAt` fields must equal `request.time`.
 8. **Size & ID Poisoning Guards**: All document IDs match `^[a-zA-Z0-9_\-]+$` with length `<= 128`, and every string field enforces explicit `.size()` upper bounds.
+9. **Referral Bonus Integrity**: `/referral_codes/{code}` stores zero PII (`code`, `ownerUid`, `customerCode`, `createdAt`) and disallows public `list`. Customers may set `customer_profiles/{uid}.referredBy` at most once against an existing referral code owned by a different user (`ownerUid != request.auth.uid`), atomically accompanied by deterministic `ref_in_{uid}` and `ref_out_{uid}` `+100` point bonus transactions.
+10. **Immutable Delivered Order Reviews**: `/order_reviews/{orderId}` enforces 1 review per delivered order (`orderId == docId`), binds `customerId == request.auth.uid`, checks the referenced `/gas_orders/{orderId}` belongs to `request.auth.uid` and has `status == 'delivered'`, restricts `rating` to integer `1..5`, and blocks client `update` (`allow update: if false;`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Self-Role Escalation**: Customer attempts `POST /users/{uid}` with `role: 'admin'`. -> **Expected: PERMISSION_DENIED**
@@ -23,3 +25,5 @@
 10. **PII Cross-User Scraping**: Authenticated User A executes `list` or `get` on `/users` or `/customer_addresses` owned by User B. -> **Expected: PERMISSION_DENIED**
 11. **Backdated Timestamp Spoofing**: User creates `/gas_orders/{orderId}` with a forged past `createdAt` instead of `request.time`. -> **Expected: PERMISSION_DENIED**
 12. **Unverified Email Admin Spoof**: Attacker signs in with `email == 'amytzee@gmail.com'` but `email_verified == false` and attempts admin write on `/system_settings/global`. -> **Expected: PERMISSION_DENIED**
+13. **Self-Referral / Repeat Referral Exploit**: Customer attempts to claim their own `CAMEL-XXXXX` code or overwrite `referredBy` a second time, or credit `+500` instead of `+100`. -> **Expected: PERMISSION_DENIED**
+14. **Review Forgery on Undelivered Order**: Customer attempts `POST /order_reviews/{orderId}` for a `pending` order or sets `rating: 10`. -> **Expected: PERMISSION_DENIED**

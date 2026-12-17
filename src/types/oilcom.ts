@@ -185,6 +185,8 @@ export interface GasOrder {
   paymentStatus: PaymentStatus;
   status: OrderStatus;
   cancelReason?: string;
+  rewardsAwarded?: boolean;
+  rewardsPointsAwarded?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -403,6 +405,30 @@ export interface HomepageSlide {
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface OrderReview {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  customerId: string;
+  customerName: string;
+  orderKind: 'gas' | 'fuel';
+  stationId?: string;
+  stationName?: string;
+  stationManagerUid?: string;
+  agentId?: string;
+  attendantUid?: string;
+  rating: number;
+  comment?: string;
+  createdAt?: unknown;
+}
+
+export interface ReferralCodeRecord {
+  code: string;
+  ownerUid: string;
+  customerCode: string;
+  createdAt?: unknown;
 }
 
 export type AppRoute =

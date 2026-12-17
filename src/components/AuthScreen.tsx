@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
@@ -73,6 +73,23 @@ export function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockUntil, setLockUntil] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (lockUntil <= Date.now()) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= lockUntil) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockUntil]);
+
+  const lockRemainingSec = Math.max(0, Math.ceil((lockUntil - nowMs) / 1000));
 
   const dismissMobileIntro = () => {
     setShowMobileIntro(false);
@@ -101,15 +118,23 @@ export function AuthScreen({
       }).catch(() => {});
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user') {
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setErrorMsg(
           lang === 'sw'
             ? 'Dirisha la kuingia lilifungwa. Tafadhali jaribu tena.'
             : 'Sign-in popup was closed. Please try again.'
         );
+      } else if (code === 'auth/too-many-requests') {
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Majaribio mengi mno. Tafadhali subiri kidogo kabla ya kujaribu tena.'
+            : 'Too many attempts. Please wait a moment before trying again.'
+        );
       } else {
         setErrorMsg(
-          err instanceof Error ? err.message : 'Google Sign-In failed.'
+          lang === 'sw'
+            ? 'Imeshindikana kuingia kwa Google. Tafadhali jaribu tena.'
+            : 'Google Sign-In could not be completed. Please try again.'
         );
       }
     } finally {
@@ -122,9 +147,22 @@ export function AuthScreen({
     setErrorMsg('');
     setInfoMsg('');
 
-    if (!email.trim()) {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       setErrorMsg(
-        lang === 'sw' ? 'Tafadhali weka barua pepe.' : 'Email is required.'
+        lang === 'sw'
+          ? 'Tafadhali weka barua pepe sahihi.'
+          : 'Please enter a valid email address.'
+      );
+      return;
+    }
+
+    if (mode === 'login' && lockUntil > Date.now()) {
+      const waitSec = Math.max(1, Math.ceil((lockUntil - Date.now()) / 1000));
+      setErrorMsg(
+        lang === 'sw'
+          ? `Majaribio mengi yameshindwa. Tafadhali subiri sekunde ${waitSec}.`
+          : `Too many failed attempts. Please wait ${waitSec}s before trying again.`
       );
       return;
     }
@@ -132,33 +170,61 @@ export function AuthScreen({
     if (mode === 'forgot') {
       setBusy(true);
       try {
-        await sendPasswordResetEmail(auth, email.trim());
+        await sendPasswordResetEmail(auth, cleanEmail);
         setInfoMsg(
           lang === 'sw'
-            ? 'Kiungo cha kurejesha nywila kimetumwa kwenye barua pepe yako.'
-            : 'Password reset link has been sent to your email.'
+            ? 'Ikiwa akaunti iliyosajiliwa ipo, kiungo cha kurejesha nywila kimetumwa kwenye barua pepe hiyo.'
+            : 'If an account matches this email, a password reset link has been sent.'
         );
       } catch (err: unknown) {
-        setErrorMsg(err instanceof Error ? err.message : 'Reset failed.');
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/too-many-requests') {
+          setErrorMsg(
+            lang === 'sw'
+              ? 'Maombi mengi mno. Tafadhali subiri kidogo na ujaribu tena.'
+              : 'Too many requests. Please wait a moment and try again.'
+          );
+        } else if (code === 'auth/network-request-failed') {
+          setErrorMsg(
+            lang === 'sw'
+              ? 'Tatizo la mtandao. Hakikisha muunganisho wako na ujaribu tena.'
+              : 'Network error. Check your connection and try again.'
+          );
+        } else {
+          // Uniform response prevents email/account enumeration
+          setInfoMsg(
+            lang === 'sw'
+              ? 'Ikiwa akaunti iliyosajiliwa ipo, kiungo cha kurejesha nywila kimetumwa kwenye barua pepe hiyo.'
+              : 'If an account matches this email, a password reset link has been sent.'
+          );
+        }
       } finally {
         setBusy(false);
       }
       return;
     }
 
-    if (password.length < 6) {
-      setErrorMsg(
-        lang === 'sw'
-          ? 'Nywila lazima iwe na angalau herufi 6.'
-          : 'Password must be at least 6 characters.'
-      );
-      return;
-    }
-
-    if (mode === 'register') {
-      if (!fullName.trim()) {
+    if (mode === 'login') {
+      if (!password || password.length < 6) {
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Barua pepe au nywila si sahihi.'
+            : 'Invalid email or password.'
+        );
+        return;
+      }
+    } else if (mode === 'register') {
+      if (!fullName.trim() || fullName.trim().length < 2) {
         setErrorMsg(
           lang === 'sw' ? 'Jaza jina kamili.' : 'Full name is required.'
+        );
+        return;
+      }
+      if (!/^(?=.*[A-Za-z])(?=.*\d).{8,128}$/.test(password)) {
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Nywila lazima iwe na angalau herufi 8 zikiwemo herufi na namba.'
+            : 'Password must be at least 8 characters and include both letters and numbers.'
         );
         return;
       }
@@ -185,7 +251,9 @@ export function AuthScreen({
         rememberMe ? browserLocalPersistence : browserSessionPersistence
       );
       if (mode === 'login') {
-        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        setFailedAttempts(0);
+        setLockUntil(0);
         void writeAuditLog({
           action: 'USER_LOGIN',
           targetCollection: 'users',
@@ -195,7 +263,7 @@ export function AuthScreen({
       } else {
         const cred = await createUserWithEmailAndPassword(
           auth,
-          email.trim(),
+          cleanEmail,
           password
         );
         const cleanName = fullName.trim().slice(0, 120);
@@ -220,13 +288,64 @@ export function AuthScreen({
       if (code === 'auth/operation-not-allowed') {
         setErrorMsg(
           lang === 'sw'
-            ? 'Kuingia kwa Barua Pepe/Nywila hakujawashwa kwenye Firebase Console. Tumia kitufe cha "Ingia kwa Google" hapa chini kuendelea mara moja.'
-            : 'Email/Password sign-in is not enabled in Firebase Console. Please use "Continue with Google" below for instant access.'
+            ? 'Kuingia kwa Barua Pepe/Nywila hakujawashwa kwa sasa. Tumia kitufe cha "Ingia kwa Google" hapa chini.'
+            : 'Email/Password sign-in is currently unavailable. Please use "Continue with Google" below.'
+        );
+      } else if (code === 'auth/too-many-requests') {
+        const nextLock = Date.now() + 30_000;
+        setLockUntil(nextLock);
+        setNowMs(Date.now());
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Majaribio mengi mno ya kuingia. Tafadhali subiri sekunde 30 kabla ya kujaribu tena.'
+            : 'Too many login attempts. Please wait 30 seconds before trying again.'
+        );
+      } else if (code === 'auth/email-already-in-use') {
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Barua pepe hii tayari imesajiliwa. Jaribu kuingia au tumia Sahau Nywila.'
+            : 'An account with this email already exists. Try logging in or resetting your password.'
+        );
+      } else if (code === 'auth/weak-password') {
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Nywila ni dhaifu sana. Tumia angalau herufi 8 zikiwemo herufi na namba.'
+            : 'Password is too weak. Use at least 8 characters with letters and numbers.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setErrorMsg(
+          lang === 'sw'
+            ? 'Tatizo la mtandao. Hakikisha muunganisho wako na ujaribu tena.'
+            : 'Network error. Check your connection and try again.'
         );
       } else {
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Authentication failed.'
-        );
+        if (mode === 'login') {
+          const nextAttempts = failedAttempts + 1;
+          setFailedAttempts(nextAttempts);
+          if (nextAttempts >= 5) {
+            const nextLock = Date.now() + 30_000;
+            setLockUntil(nextLock);
+            setNowMs(Date.now());
+            setFailedAttempts(0);
+            setErrorMsg(
+              lang === 'sw'
+                ? 'Majaribio 5 yameshindwa. Umezuiwa kwa sekunde 30 kwa usalama.'
+                : '5 failed attempts detected. Login locked for 30 seconds for security.'
+            );
+          } else {
+            setErrorMsg(
+              lang === 'sw'
+                ? 'Barua pepe au nywila si sahihi. Tafadhali hakikisha na ujaribu tena.'
+                : 'Invalid email or password. Please check your credentials and try again.'
+            );
+          }
+        } else {
+          setErrorMsg(
+            lang === 'sw'
+              ? 'Usajili haujakamilika. Tafadhali hakikisha taarifa zako na ujaribu tena.'
+              : 'Registration could not be completed. Please review your details and try again.'
+          );
+        }
       }
     } finally {
       setBusy(false);
@@ -420,8 +539,8 @@ export function AuthScreen({
           </h1>
           <p className="mt-4 text-blue-100/80 text-base leading-relaxed max-w-md">
             {lang === 'sw'
-              ? 'Jukwaa moja la kisasa kwa wateja, wafanyabiashara (B2B), na mawakala wa OILCOM — Mafuta, Gesi ya LPG, Pointi za Zawadi na Ankara.'
-              : 'One unified digital ecosystem for OILCOM customers, B2B corporate fleets, and authorized LPG dealers — Fuel, Gas, Rewards & Analytics.'}
+              ? 'Jukwaa moja la kisasa la OILCOM — Mafuta bora, Gesi ya O-GAS, Pointi za Zawadi na Ramani ya Vituo kote Tanzania.'
+              : 'One unified OILCOM platform — Premium Fuel, O-GAS delivery, Loyalty Rewards, and nationwide Station Finder.'}
           </p>
 
           <div className="mt-8 grid grid-cols-2 gap-4 text-sm text-blue-100/90">
@@ -442,19 +561,23 @@ export function AuthScreen({
               </p>
             </div>
             <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 backdrop-blur-md">
-              <p className="font-semibold text-[#F5B800]">Business B2B</p>
+              <p className="font-semibold text-[#F5B800]">
+                {lang === 'sw' ? 'Vituo vya Karibu' : 'Station Finder'}
+              </p>
               <p className="mt-1 text-xs text-blue-100/75">
                 {lang === 'sw'
-                  ? 'Oda za Jumla & Ankara za PDF'
-                  : 'Bulk Fuel Orders & PDF Invoices'}
+                  ? 'Ramani Mubashara & Maelekezo'
+                  : 'Live Map & Turn-by-Turn Routes'}
               </p>
             </div>
             <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 backdrop-blur-md">
-              <p className="font-semibold text-[#F5B800]">Agent Portal</p>
+              <p className="font-semibold text-[#F5B800]">
+                {lang === 'sw' ? 'Malipo ya QR & Simu' : 'QR & Mobile Pay'}
+              </p>
               <p className="mt-1 text-xs text-blue-100/75">
                 {lang === 'sw'
-                  ? 'Hisa, Usafirishaji & Kamisheni'
-                  : 'Stock, Fulfilment & Commissions'}
+                  ? 'M-Pesa, Airtel Money & Mixx by Yas'
+                  : 'Fast Mobile Money & QR Checkout'}
               </p>
             </div>
           </div>
@@ -571,12 +694,12 @@ export function AuthScreen({
             <p className="mt-2 text-xs text-slate-300/75 max-w-xs mx-auto">
               {mode === 'login'
                 ? lang === 'sw'
-                  ? 'Akaunti zote (Mteja, Wakala, Meneja, B2B) zinaingia hapa.'
-                  : 'All roles (Customer, Agent, Manager & B2B) sign in here.'
+                  ? 'Ingia kwa usalama kuendelea na huduma za OILCOM.'
+                  : 'Sign in securely to access your OILCOM account.'
                 : mode === 'register'
                   ? lang === 'sw'
-                    ? 'Jisajili bure kama mteja wa OILCOM Super App.'
-                    : 'Register free as an OILCOM Super App customer.'
+                    ? 'Jisajili bure kufurahia huduma za OILCOM Super App.'
+                    : 'Register free to get started with OILCOM Super App.'
                   : t(lang, 'forgotSub')}
             </p>
           </div>
@@ -600,6 +723,8 @@ export function AuthScreen({
                 <User className="w-[18px] h-[18px] text-slate-300/80 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
+                  autoComplete="name"
+                  maxLength={120}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder={lang === 'sw' ? 'Jina Kamili' : 'Full Name'}
@@ -612,6 +737,8 @@ export function AuthScreen({
               <Mail className="w-[18px] h-[18px] text-slate-300/80 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="email"
+                autoComplete="email"
+                maxLength={160}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder={lang === 'sw' ? 'Barua Pepe...' : 'Email...'}
@@ -624,6 +751,8 @@ export function AuthScreen({
                 <Lock className="w-[18px] h-[18px] text-slate-300/80 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type={showPass ? 'text' : 'password'}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                  maxLength={128}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={lang === 'sw' ? 'Nywila (Password)' : 'Password'}
@@ -649,6 +778,8 @@ export function AuthScreen({
                 <Lock className="w-[18px] h-[18px] text-slate-300/80 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type={showConfirmPass ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  maxLength={128}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder={
@@ -751,20 +882,24 @@ export function AuthScreen({
             {/* Glowing Cobalt Primary CTA */}
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || (mode === 'login' && lockRemainingSec > 0)}
               className="mt-1 w-full py-3.5 px-6 rounded-full bg-gradient-to-b from-[#1342A8] via-[#0B2A6F] to-[#061844] border border-blue-400/35 shadow-[0_10px_30px_rgba(19,66,168,0.6),inset_0_1px_1px_rgba(255,255,255,0.22)] text-white font-bold text-sm tracking-wide cursor-pointer hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-60"
             >
               {busy
                 ? t(lang, 'loading')
-                : mode === 'login'
+                : mode === 'login' && lockRemainingSec > 0
                   ? lang === 'sw'
-                    ? 'Ingia'
-                    : 'Login'
-                  : mode === 'register'
+                    ? `Subiri sekunde ${lockRemainingSec}...`
+                    : `Wait ${lockRemainingSec}s...`
+                  : mode === 'login'
                     ? lang === 'sw'
-                      ? 'Jisajili'
-                      : 'Sign Up'
-                    : t(lang, 'sendReset')}
+                      ? 'Ingia'
+                      : 'Login'
+                    : mode === 'register'
+                      ? lang === 'sw'
+                        ? 'Jisajili'
+                        : 'Sign Up'
+                      : t(lang, 'sendReset')}
             </button>
           </form>
 

@@ -85,6 +85,7 @@ import type {
   Invoice,
   Language,
   OilcomUser,
+  OrderReview,
   PaymentRecord,
   Product,
   Promotion,
@@ -166,6 +167,22 @@ export default function App() {
   const [preselectedStationId, setPreselectedStationId] = useState<string | null>(null);
   const [fuelEmergencyMode, setFuelEmergencyMode] = useState(false);
   const [ephemeralSelectedStation, setEphemeralSelectedStation] = useState<Station | null>(null);
+  const [pendingPayQrToken, setPendingPayQrToken] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('payqr');
+      if (token && token.trim().startsWith('OILCOM-PAY:')) {
+        params.delete('payqr');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+        return token.trim();
+      }
+    } catch {
+      // Ignore query parse failures
+    }
+    return null;
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('oilcom_sidebar_collapsed') === 'true';
@@ -207,6 +224,7 @@ export default function App() {
   const [agentDeliveries, setAgentDeliveries] = useState<DeliveryRecord[]>([]);
   const [rewardsTx, setRewardsTx] = useState<RewardsTransaction[]>([]);
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
+  const [reviews, setReviews] = useState<OrderReview[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
   const [businesses, setBusinesses] = useState<BusinessAccount[]>([]);
@@ -226,6 +244,12 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [homepageSlides, setHomepageSlides] = useState<HomepageSlide[]>([]);
   const [adminHomepageSlides, setAdminHomepageSlides] = useState<HomepageSlide[]>([]);
+
+  useEffect(() => {
+    if (authReady && !fbUser && pendingPayQrToken) {
+      setShowAuthScreen(true);
+    }
+  }, [authReady, fbUser, pendingPayQrToken]);
 
   useEffect(() => {
     const id = window.setTimeout(() => setSplashDone(true), 3200);
@@ -514,6 +538,7 @@ export default function App() {
       setAgentDeliveries([]);
       setRewardsTx([]);
       setVouchers([]);
+      setReviews([]);
       setBusinesses([]);
       setBusinessMembers([]);
       setBusinessOrders([]);
@@ -536,6 +561,55 @@ export default function App() {
     const isManager = trueRole === 'station_manager' || trueRole === 'gas_manager';
     const isBusinessOrAdmin = trueRole === 'business' || isBAdmin;
     const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'promotions'),
+        (snap) => {
+          if (!snap.empty) {
+            setPromotions(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Promotion, 'id'>) }))
+            );
+          } else {
+            setPromotions(FALLBACK_PROMOTIONS);
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'promotions')
+      )
+    );
+
+    const reviewsQuery = isBAdmin
+      ? collection(db, 'order_reviews')
+      : trueRole === 'customer'
+        ? query(collection(db, 'order_reviews'), where('customerId', '==', uid))
+        : isAgent
+          ? query(collection(db, 'order_reviews'), where('agentId', '==', uid))
+          : isManager
+            ? query(collection(db, 'order_reviews'), where('stationManagerUid', '==', uid))
+            : isPumpAttendant
+              ? query(collection(db, 'order_reviews'), where('attendantUid', '==', uid))
+              : null;
+
+    if (reviewsQuery) {
+      unsubs.push(
+        onSnapshot(
+          reviewsQuery,
+          (snap) => {
+            setReviews(
+              sortByCreatedDesc(
+                snap.docs.map((d) => ({
+                  id: d.id,
+                  ...(d.data() as Omit<OrderReview, 'id'>),
+                }))
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'order_reviews')
+        )
+      );
+    } else {
+      setReviews([]);
+    }
 
     if (isCustomerOrAdmin) {
       unsubs.push(
@@ -587,22 +661,6 @@ export default function App() {
             );
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'vouchers')
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'promotions'),
-          (snap) => {
-            if (!snap.empty) {
-              setPromotions(
-                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Promotion, 'id'>) }))
-              );
-            } else {
-              setPromotions(FALLBACK_PROMOTIONS);
-            }
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'promotions')
         )
       );
 
@@ -1203,14 +1261,18 @@ export default function App() {
     const allowedRoutes = navItems.map((n) => n.route);
     if (lastAutoRouteKeyRef.current !== key || !allowedRoutes.includes(route)) {
       lastAutoRouteKeyRef.current = key;
-      if (pendingAuthRoute && allowedRoutes.includes(pendingAuthRoute)) {
+      if (pendingPayQrToken && allowedRoutes.includes('orders')) {
+        setRoute('orders');
+      } else if (pendingAuthRoute && allowedRoutes.includes(pendingAuthRoute)) {
         setRoute(pendingAuthRoute);
         setPendingAuthRoute(null);
       } else {
         setRoute(getDefaultRouteForRole(effectiveRole));
       }
+    } else if (pendingPayQrToken && allowedRoutes.includes('orders') && route !== 'orders') {
+      setRoute('orders');
     }
-  }, [authReady, fbUser, profileLoaded, effectiveRole, navItems, route, pendingAuthRoute]);
+  }, [authReady, fbUser, profileLoaded, effectiveRole, navItems, route, pendingAuthRoute, pendingPayQrToken]);
 
   const searchResults = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -1359,8 +1421,10 @@ export default function App() {
       >
         {/* Single-Row Sticky 3-Zone Corporate Header */}
         <header
-          className={`sticky top-0 z-30 bg-white/95 dark:bg-[#0B1326]/95 backdrop-blur-md border-b border-neutral-200/90 dark:border-blue-950 ${
-            guestRoute === 'home' ? 'shadow-xs' : 'shadow-sm'
+          className={`sticky top-0 z-30 bg-white dark:bg-[#0B1326] ${
+            guestRoute === 'home'
+              ? 'border-b-0 shadow-none'
+              : 'border-b border-neutral-200/90 dark:border-blue-950 shadow-sm'
           }`}
         >
           <div
@@ -1470,12 +1534,6 @@ export default function App() {
                 <span>{lang === 'sw' ? 'Ingia / Sajili' : 'Sign In / Register'}</span>
               </button>
             </div>
-          </div>
-          {/* Clean 3-Color OILCOM Architectural Accent Line */}
-          <div className="h-[3px] w-full grid grid-cols-3" aria-hidden="true">
-            <span className="bg-[#0B2A6F]" />
-            <span className="bg-[#D92027]" />
-            <span className="bg-[#F5B800]" />
           </div>
         </header>
 
@@ -2308,11 +2366,17 @@ export default function App() {
               <OrdersAndPaymentsModule
                 lang={lang}
                 effectiveRole={effectiveRole}
+                user={effectiveUser}
                 orders={mergedOrders}
                 payments={payments}
                 deliveries={mergedDeliveries}
                 stations={stations}
+                reviews={reviews}
+                settings={settings}
+                promotions={promotions}
                 googleMapsApiKey={googleMapsApiKey}
+                initialPayQrToken={pendingPayQrToken}
+                onConsumePayQrToken={() => setPendingPayQrToken(null)}
               />
             )}
 
@@ -2344,7 +2408,9 @@ export default function App() {
                   staff={stationStaff}
                   orders={mergedOrders}
                   deliveries={mergedDeliveries}
+                  reviews={reviews}
                   settings={settings}
+                  promotions={promotions}
                 />
               )}
 
@@ -2358,6 +2424,7 @@ export default function App() {
                   orders={mergedOrders}
                   deliveries={mergedDeliveries}
                   settings={settings}
+                  promotions={promotions}
                   googleMapsApiKey={googleMapsApiKey}
                 />
               )}
@@ -2387,7 +2454,9 @@ export default function App() {
                 movements={movements}
                 stations={stations}
                 products={products}
+                reviews={reviews}
                 settings={settings}
+                promotions={promotions}
                 googleMapsApiKey={googleMapsApiKey}
               />
             )}
@@ -2407,7 +2476,9 @@ export default function App() {
                 rewardsTx={rewardsTx}
                 inventory={inventory}
                 auditLogs={auditLogs}
+                reviews={reviews}
                 settings={settings}
+                promotions={promotions}
                 homepageSlides={
                   bootstrappedAdmin ? adminHomepageSlides : homepageSlides
                 }

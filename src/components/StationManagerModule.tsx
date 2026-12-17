@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Building2,
   Camera,
   CheckCircle2,
+  Download,
   Flame,
   Fuel,
   Plus,
+  Printer,
   QrCode,
   Save,
+  Star,
   Trash2,
   Truck,
   Users,
@@ -19,6 +23,7 @@ import { verifySignedQr } from '../lib/api';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   addStationStaffMember,
+  completeOrderWithRewards,
   createNotification,
   deleteStationStaffMember,
   makeId,
@@ -29,15 +34,18 @@ import type {
   GasOrder,
   Language,
   OilcomUser,
+  OrderReview,
   OrderStatus,
+  Promotion,
   Station,
   StationStaffMember,
   StationStaffRole,
   SystemSettings,
   UserRole,
 } from '../types/oilcom';
-import { formatTzs } from './OilcomBrand';
+import { formatTimestamp, formatTzs } from './OilcomBrand';
 import { QrCameraScannerModal } from './QrCameraScannerModal';
+import { StaffPaymentQrPanel } from './StaffPaymentQrPanel';
 
 interface StationManagerModuleProps {
   lang: Language;
@@ -47,7 +55,9 @@ interface StationManagerModuleProps {
   staff: StationStaffMember[];
   orders: GasOrder[];
   deliveries: DeliveryRecord[];
+  reviews?: OrderReview[];
   settings: SystemSettings;
+  promotions?: Promotion[];
 }
 
 export function StationManagerModule({
@@ -58,7 +68,9 @@ export function StationManagerModule({
   staff,
   orders,
   deliveries,
+  reviews = [],
   settings,
+  promotions = [],
 }: StationManagerModuleProps) {
   const isAllowed =
     effectiveRole === 'station_manager' ||
@@ -90,7 +102,8 @@ export function StationManagerModule({
     return myStations[0] || null;
   }, [myStations, selectedStationId]);
 
-  const [tab, setTab] = useState<'overview' | 'staff' | 'orders' | 'qr'>('overview');
+  const [tab, setTab] = useState<'overview' | 'staff' | 'orders' | 'reports' | 'qr'>('overview');
+  const [reportPeriod, setReportPeriod] = useState<'today' | '7d' | 'all'>('7d');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -178,6 +191,40 @@ export function StationManagerModule({
         .reduce((sum, o) => sum + o.totalTzs, 0),
     [stationOrders]
   );
+
+  const stationReviews = useMemo(() => {
+    if (!activeStation) return [];
+    const stationOrderIds = new Set(stationOrders.map((o) => o.id));
+    return reviews.filter(
+      (r) => r.stationId === activeStation.id || stationOrderIds.has(r.orderId)
+    );
+  }, [reviews, activeStation, stationOrders]);
+
+  const toMillis = (ts: unknown): number => {
+    if (!ts) return 0;
+    if (typeof ts === 'number') return ts;
+    if (typeof ts === 'string') {
+      const parsed = Date.parse(ts);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+    return 0;
+  };
+
+  const reportOrders = useMemo(() => {
+    if (reportPeriod === 'all') return stationOrders;
+    const now = new Date();
+    const cutoff =
+      reportPeriod === 'today'
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        : Date.now() - 7 * 24 * 60 * 60 * 1000;
+    return stationOrders.filter((o) => {
+      const ms = toMillis(o.createdAt);
+      return ms === 0 ? true : ms >= cutoff;
+    });
+  }, [stationOrders, reportPeriod]);
 
   if (!isAllowed) {
     return (
@@ -296,55 +343,57 @@ export function StationManagerModule({
   const handleOrderStatus = async (order: GasOrder, nextStatus: OrderStatus) => {
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'gas_orders', order.id), {
-        status: nextStatus,
-        paymentStatus: nextStatus === 'delivered' ? 'successful' : order.paymentStatus,
-        updatedAt: serverTimestamp(),
-      });
-
+      let deliveryCreate: { id: string; data: Record<string, unknown> } | undefined;
       if (nextStatus === 'dispatched') {
         const resolvedDriver =
           driverName.trim() || stationDrivers[0]?.fullName || user.fullName || 'OILCOM Rider';
         const resolvedPhone =
           driverPhone.trim() || stationDrivers[0]?.phone || user.phone || '+255 700 000 000';
-        const delId = makeId('del');
-        await setDoc(doc(db, 'deliveries', delId), {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          customerId: order.customerId,
-          agentUid: user.uid,
-          driverName: resolvedDriver.slice(0, 100),
-          driverPhone: resolvedPhone.slice(0, 32),
-          vehiclePlate: (vehiclePlate.trim() || 'OILCOM-01').slice(0, 24),
-          status: 'en_route',
-          etaMinutes: Math.max(5, Number(etaMinutes) || 25),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        deliveryCreate = {
+          id: makeId('del'),
+          data: {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            customerId: order.customerId,
+            agentUid: user.uid,
+            driverName: resolvedDriver.slice(0, 100),
+            driverPhone: resolvedPhone.slice(0, 32),
+            vehiclePlate: (vehiclePlate.trim() || 'OILCOM-01').slice(0, 24),
+            status: 'en_route',
+            etaMinutes: Math.max(5, Number(etaMinutes) || 25),
+          },
+        };
       }
 
-      if (nextStatus === 'delivered') {
-        const existingDel = deliveries.find(
-          (d) => d.orderId === order.id && d.status !== 'delivered'
-        );
-        if (existingDel) {
-          await updateDoc(doc(db, 'deliveries', existingDel.id), {
-            status: 'delivered',
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
+      const deliveryCompleteId =
+        nextStatus === 'delivered'
+          ? deliveries.find((d) => d.orderId === order.id && d.status !== 'delivered')?.id
+          : undefined;
 
-      await createNotification({
-        userId: order.customerId,
-        titleSw: `Oda ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
-        titleEn: `Order ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
-        bodySw: `${activeStation.name} imesasisha oda yako kuwa ${nextStatus}.`,
-        bodyEn: `${activeStation.name} updated your order to ${nextStatus}.`,
-        category: 'order',
+      const res = await completeOrderWithRewards({
+        order,
+        nextStatus,
+        deliveryCreate,
+        deliveryCompleteId,
+        settings,
+        promotions,
+        actorUid: user.uid,
+        sourceLabel: activeStation.name,
+        notifyCustomer: {
+          titleSw: `Oda ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
+          titleEn: `Order ${order.orderNumber}: ${nextStatus.toUpperCase()}`,
+          bodySw: `${activeStation.name} imesasisha oda yako kuwa ${nextStatus}.`,
+          bodyEn: `${activeStation.name} updated your order to ${nextStatus}.`,
+        },
       });
 
-      setFeedback(`${order.orderNumber} -> ${nextStatus.toUpperCase()}`);
+      setFeedback(
+        res.pointsAwarded > 0
+          ? `${order.orderNumber} -> ${nextStatus.toUpperCase()} (+${res.pointsAwarded} ${
+              lang === 'sw' ? 'pointi za mteja' : 'customer pts'
+            })`
+          : `${order.orderNumber} -> ${nextStatus.toUpperCase()}`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `gas_orders/${order.id}`);
     } finally {
@@ -503,6 +552,65 @@ export function StationManagerModule({
         </div>
       )}
 
+      {/* Low-Stock & Operational Alerts */}
+      {(() => {
+        const opsAlerts: string[] = [];
+        if (activeStation.status !== 'active') {
+          opsAlerts.push(
+            lang === 'sw'
+              ? `Hali ya kituo: ${activeStation.status.toUpperCase()}`
+              : `Station status: ${activeStation.status.toUpperCase()}`
+          );
+        }
+        if (isFuelPrimary && (activeStation.pumpsCount ?? 0) <= 0) {
+          opsAlerts.push(
+            lang === 'sw' ? 'Idadi ya pampu ni 0' : 'Active pumps count is 0'
+          );
+        }
+        if (isGasPrimary) {
+          if ((activeStation.lpg6kgStock ?? 0) <= 15) {
+            opsAlerts.push(
+              `O-GAS 6kg: ${activeStation.lpg6kgStock ?? 0} (${lang === 'sw' ? 'Hisa Chini' : 'Low Stock'})`
+            );
+          }
+          if ((activeStation.lpg15kgStock ?? 0) <= 15) {
+            opsAlerts.push(
+              `O-GAS 15kg: ${activeStation.lpg15kgStock ?? 0} (${lang === 'sw' ? 'Hisa Chini' : 'Low Stock'})`
+            );
+          }
+          if ((activeStation.lpg38kgStock ?? 0) <= 15) {
+            opsAlerts.push(
+              `O-GAS 38kg: ${activeStation.lpg38kgStock ?? 0} (${lang === 'sw' ? 'Hisa Chini' : 'Low Stock'})`
+            );
+          }
+        }
+        if (opsAlerts.length === 0) return null;
+        return (
+          <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-[#F5B800] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-bold text-amber-950 dark:text-amber-200">
+                  {lang === 'sw'
+                    ? 'Tahadhari ya Hisa & Uendeshaji'
+                    : 'Low-Stock & Operations Alert'}
+                </p>
+                <p className="text-amber-800 dark:text-amber-300 mt-0.5">
+                  {opsAlerts.join(' · ')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('overview')}
+              className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'sw' ? 'Sasisha Hisa' : 'Update Stock'}
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Station KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
@@ -578,6 +686,11 @@ export function StationManagerModule({
               'orders',
               `${lang === 'sw' ? 'Oda za Kituo' : 'Station Orders'} (${stationOrders.length})`,
               Truck,
+            ],
+            [
+              'reports',
+              lang === 'sw' ? 'Ripoti & Zamu' : 'Shift Reports',
+              BarChart3,
             ],
             [
               'qr',
@@ -722,10 +835,25 @@ export function StationManagerModule({
                   {lang === 'sw' ? 'Hisa za Mitungi ya Gesi (LPG)' : 'LPG Cylinder Inventory'}
                 </span>
               </p>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
-                    6kg Cylinders
+                  <label className="flex items-center justify-between text-[11px] font-semibold text-neutral-500 mb-1">
+                    <span>6kg Cylinders</span>
+                    <span
+                      className={
+                        currentOps.lpg6kgStock <= 15
+                          ? 'text-red-600 dark:text-red-400 font-bold'
+                          : 'text-neutral-400'
+                      }
+                    >
+                      {currentOps.lpg6kgStock <= 15
+                        ? lang === 'sw'
+                          ? 'Hisa Chini'
+                          : 'Low Stock'
+                        : lang === 'sw'
+                          ? 'Tosheleza'
+                          : 'Nominal'}
+                    </span>
                   </label>
                   <input
                     type="number"
@@ -741,8 +869,23 @@ export function StationManagerModule({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
-                    15kg Cylinders
+                  <label className="flex items-center justify-between text-[11px] font-semibold text-neutral-500 mb-1">
+                    <span>15kg Cylinders</span>
+                    <span
+                      className={
+                        currentOps.lpg15kgStock <= 15
+                          ? 'text-red-600 dark:text-red-400 font-bold'
+                          : 'text-neutral-400'
+                      }
+                    >
+                      {currentOps.lpg15kgStock <= 15
+                        ? lang === 'sw'
+                          ? 'Hisa Chini'
+                          : 'Low Stock'
+                        : lang === 'sw'
+                          ? 'Tosheleza'
+                          : 'Nominal'}
+                    </span>
                   </label>
                   <input
                     type="number"
@@ -758,8 +901,23 @@ export function StationManagerModule({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
-                    38kg Cylinders
+                  <label className="flex items-center justify-between text-[11px] font-semibold text-neutral-500 mb-1">
+                    <span>38kg Cylinders</span>
+                    <span
+                      className={
+                        currentOps.lpg38kgStock <= 15
+                          ? 'text-red-600 dark:text-red-400 font-bold'
+                          : 'text-neutral-400'
+                      }
+                    >
+                      {currentOps.lpg38kgStock <= 15
+                        ? lang === 'sw'
+                          ? 'Hisa Chini'
+                          : 'Low Stock'
+                        : lang === 'sw'
+                          ? 'Tosheleza'
+                          : 'Nominal'}
+                    </span>
                   </label>
                   <input
                     type="number"
@@ -1023,17 +1181,35 @@ export function StationManagerModule({
                       {ord.vehicleDetails ? ` · ${ord.vehicleDetails}` : ''}
                       {ord.attendantName ? ` · Attendant: ${ord.attendantName}` : ''}
                     </p>
+                    {(() => {
+                      const ordRev = stationReviews.find((r) => r.orderId === ord.id);
+                      if (!ordRev) return null;
+                      return (
+                        <p className="text-[11px] text-neutral-600 dark:text-neutral-300 flex items-center gap-1 mt-0.5">
+                          <Star className="w-3 h-3 text-[#F5B800] fill-[#F5B800] shrink-0" />
+                          <span className="font-mono-num font-bold">{ordRev.rating}/5</span>
+                          {ordRev.comment ? <span className="truncate">· “{ordRev.comment}”</span> : null}
+                        </p>
+                      );
+                    })()}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <span className="font-mono-num font-bold text-sm mr-1">
-                      {formatTzs(ord.totalTzs)}
-                    </span>
+                    <div className="text-right mr-1">
+                      <span className="font-mono-num font-bold text-sm">
+                        {formatTzs(ord.totalTzs)}
+                      </span>
+                      {ord.rewardsAwarded && (ord.rewardsPointsAwarded || 0) > 0 && (
+                        <p className="font-mono-num text-[10.5px] font-bold text-[#0B2A6F] dark:text-[#F5B800]">
+                          +{ord.rewardsPointsAwarded} pts
+                        </p>
+                      )}
+                    </div>
                     {ord.status === 'pending' && (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => handleOrderStatus(ord, 'confirmed')}
-                        className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white font-semibold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[#0B2A6F] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {lang === 'sw' ? 'Thibitisha' : 'Confirm'}
                       </button>
@@ -1043,7 +1219,7 @@ export function StationManagerModule({
                         type="button"
                         disabled={busy}
                         onClick={() => handleOrderStatus(ord, 'dispatched')}
-                        className="px-3 py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[#F5B800] text-[#071A4A] font-bold whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {lang === 'sw' ? 'Tuma / Tayari' : 'Dispatch'}
                       </button>
@@ -1053,7 +1229,7 @@ export function StationManagerModule({
                         type="button"
                         disabled={busy}
                         onClick={() => handleOrderStatus(ord, 'delivered')}
-                        className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-semibold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {lang === 'sw' ? 'Imekamilika' : 'Mark Delivered'}
                       </button>
@@ -1066,12 +1242,245 @@ export function StationManagerModule({
         </div>
       )}
 
-      {/* Tab 4: Station & Gas Depot QR Rewards Scanner */}
+      {/* Tab 3.5: Shift Summary Reports & Customer Reviews */}
+      {tab === 'reports' && (() => {
+        const activeOrders = reportOrders.filter((o) => o.status !== 'cancelled');
+        const totalRev = activeOrders.reduce((s, o) => s + o.totalTzs, 0);
+        const paidRev = activeOrders
+          .filter((o) => o.paymentStatus === 'successful')
+          .reduce((s, o) => s + o.totalTzs, 0);
+        const pendingRev = Math.max(0, totalRev - paidRev);
+        const fuelOrders = activeOrders.filter((o) => o.orderKind === 'fuel' && !o.isEmergency);
+        const gasOrdersList = activeOrders.filter((o) => o.orderKind === 'gas');
+        const emergencyOrders = activeOrders.filter((o) => Boolean(o.isEmergency));
+        const avgRating =
+          stationReviews.length > 0
+            ? (
+                stationReviews.reduce((s, r) => s + r.rating, 0) / stationReviews.length
+              ).toFixed(1)
+            : '—';
+
+        const handleDownloadStationCsv = () => {
+          const rows = [
+            ['OrderNumber', 'Customer', 'Kind', 'Emergency', 'Status', 'PaymentStatus', 'TotalTZS', 'PointsAwarded', 'Date'],
+            ...reportOrders.map((o) => [
+              o.orderNumber,
+              o.customerName,
+              o.orderKind,
+              o.isEmergency ? 'YES' : 'NO',
+              o.status,
+              o.paymentStatus,
+              String(o.totalTzs),
+              String(o.rewardsPointsAwarded || 0),
+              formatTimestamp(o.createdAt),
+            ]),
+          ];
+          const csv = rows
+            .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+            .join('\n');
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${activeStation.code || 'station'}-shift-report-${reportPeriod}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-blue-950/60 w-fit">
+                {(['today', '7d', 'all'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setReportPeriod(p)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                      reportPeriod === p
+                        ? 'bg-white dark:bg-[#0E172E] text-neutral-900 dark:text-[#F5B800]'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    {p === 'today'
+                      ? lang === 'sw'
+                        ? 'Leo'
+                        : 'Today'
+                      : p === '7d'
+                        ? lang === 'sw'
+                          ? 'Siku 7'
+                          : '7 Days'
+                        : lang === 'sw'
+                          ? 'Zote'
+                          : 'All Time'}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadStationCsv}
+                  className="px-3.5 py-2 rounded-xl bg-[#0B2A6F] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#F5B800]" />
+                  <span>{lang === 'sw' ? 'Pakua CSV' : 'Download CSV'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-blue-900 text-xs font-semibold text-neutral-800 dark:text-neutral-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{lang === 'sw' ? 'Chapisha Ripoti' : 'Print Summary'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Jumla ya Mauzo' : 'Period Revenue'}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white mt-0.5 truncate">
+                  {formatTzs(totalRev)}
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5 font-mono-num">
+                  {activeOrders.length} {lang === 'sw' ? 'oda halali' : 'active/done orders'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Yaliyolipwa vs Yanayosubiri' : 'Settled vs Pending'}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white mt-0.5 truncate">
+                  {formatTzs(paidRev)}
+                </p>
+                <p className="text-[11px] text-amber-600 dark:text-[#F5B800] font-mono-num mt-0.5">
+                  {lang === 'sw' ? 'Subiri:' : 'Pending:'} {formatTzs(pendingRev)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Mgawanyo wa Huduma' : 'Channel Breakdown'}
+                </p>
+                <p className="font-mono-num text-sm font-bold text-neutral-900 dark:text-white mt-1">
+                  Fuel {fuelOrders.length} · Gas {gasOrdersList.length} · SOS {emergencyOrders.length}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-3.5 sm:p-4">
+                <p className="text-[11px] text-neutral-500">
+                  {lang === 'sw' ? 'Ubora wa Huduma' : 'Customer Rating'}
+                </p>
+                <p className="font-mono-num text-base sm:text-lg font-extrabold text-neutral-900 dark:text-white mt-0.5 flex items-center gap-1.5">
+                  <Star className="w-4 h-4 text-[#F5B800] fill-[#F5B800]" />
+                  <span>{avgRating} / 5</span>
+                </p>
+                <p className="text-[11px] text-neutral-500 font-mono-num mt-0.5">
+                  {stationReviews.length} {lang === 'sw' ? 'tathmini' : 'reviews'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Staff Shift Roster */}
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3">
+                <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
+                  {lang === 'sw' ? 'Muhtasari wa Zamu za Wafanyakazi' : 'Staff Shift Roster Summary'}
+                </h3>
+                <div className="divide-y divide-neutral-100 dark:divide-blue-950 text-xs">
+                  {(['morning', 'evening', 'night'] as const).map((shiftKey) => {
+                    const membersInShift = stationStaff.filter((m) => m.shift === shiftKey);
+                    const activeInShift = membersInShift.filter((m) => m.status === 'active');
+                    return (
+                      <div key={shiftKey} className="py-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-neutral-900 dark:text-white capitalize">
+                            {shiftKey === 'morning'
+                              ? lang === 'sw'
+                                ? 'Zamu ya Asubuhi'
+                                : 'Morning Shift'
+                              : shiftKey === 'evening'
+                                ? lang === 'sw'
+                                  ? 'Zamu ya Jioni'
+                                  : 'Evening Shift'
+                                : lang === 'sw'
+                                  ? 'Zamu ya Usiku'
+                                  : 'Night Shift'}
+                          </p>
+                          <p className="text-neutral-500 mt-0.5">
+                            {membersInShift.length === 0
+                              ? lang === 'sw'
+                                ? 'Hakuna aliyepangiwa zamu hii'
+                                : 'No staff scheduled'
+                              : membersInShift
+                                  .map((m) => `${m.fullName} (${staffRoleLabel(m.staffRole)})`)
+                                  .join(', ')}
+                          </p>
+                        </div>
+                        <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] whitespace-nowrap shrink-0">
+                          {activeInShift.length}/{membersInShift.length}{' '}
+                          {lang === 'sw' ? 'kazini' : 'active'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Customer Reviews */}
+              <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3">
+                <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
+                  {lang === 'sw' ? 'Tathmini za Wateja Kituoni' : 'Station Service Reviews'}
+                </h3>
+                {stationReviews.length === 0 ? (
+                  <p className="text-xs text-neutral-500 py-8 text-center">
+                    {lang === 'sw'
+                      ? 'Hakuna tathmini zilizotumwa kwa kituo hiki bado.'
+                      : 'No customer reviews submitted for this station yet.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-blue-950 text-xs">
+                    {stationReviews.slice(0, 8).map((rev) => (
+                      <div key={rev.id} className="py-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-neutral-900 dark:text-white truncate">
+                            {rev.customerName} · {rev.orderNumber}
+                          </span>
+                          <span className="font-mono-num font-bold text-[#0B2A6F] dark:text-[#F5B800] inline-flex items-center gap-1 shrink-0">
+                            <Star className="w-3.5 h-3.5 text-[#F5B800] fill-[#F5B800]" />
+                            {rev.rating}/5
+                          </span>
+                        </div>
+                        {rev.comment && (
+                          <p className="text-neutral-600 dark:text-neutral-400">
+                            “{rev.comment}”
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Tab 4: Station & Gas Depot QR Rewards Scanner + USSD Push Payment QR */}
       {tab === 'qr' && (
-        <form
-          onSubmit={handleVerifyCustomerQr}
-          className="max-w-xl rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5 sm:space-y-4"
-        >
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+          <StaffPaymentQrPanel
+            lang={lang}
+            stationId={activeStation.id}
+            stationName={activeStation.name}
+            defaultOrderType={activeStation.hasFuel === false ? 'gas' : 'fuel'}
+            pendingOrders={stationOrders}
+          />
+
+          <form
+            onSubmit={handleVerifyCustomerQr}
+            className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-3.5 sm:space-y-4"
+          >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display font-bold text-base sm:text-lg flex items-center gap-2">
               <QrCode className="w-5 h-5 text-[#F5B800] shrink-0" />
@@ -1145,7 +1554,8 @@ export function StationManagerModule({
               );
             }}
           />
-        </form>
+          </form>
+        </div>
       )}
     </div>
   );
