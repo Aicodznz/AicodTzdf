@@ -26,6 +26,7 @@ import {
   OperationType,
 } from './firebase';
 import { initiateSandboxPayment } from './api';
+import { mergeSiteContent } from './siteContent';
 import type {
   AgentProfile,
   BusinessAccount,
@@ -40,6 +41,7 @@ import type {
   ProvisionedRole,
   ReferralCodeRecord,
   RoleProvision,
+  SiteContentConfig,
   Station,
   StationStaffRole,
   SystemSettings,
@@ -1360,9 +1362,12 @@ export function normalizeSlideImageInput(raw: string): string {
   return trimmed;
 }
 
-export function isValidSlideImageSource(raw: string): boolean {
+export function isValidSlideImageSource(
+  raw: string,
+  maxBytes = 680000
+): boolean {
   const trimmed = normalizeSlideImageInput(raw);
-  if (trimmed.length < 5 || trimmed.length > 680000) return false;
+  if (trimmed.length < 5 || trimmed.length > maxBytes) return false;
   if (trimmed.startsWith('/assets/')) return true;
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
   try {
@@ -1373,7 +1378,10 @@ export function isValidSlideImageSource(raw: string): boolean {
   }
 }
 
-export async function compressImageFileToDataUrl(file: File): Promise<string> {
+export async function compressImageFileToDataUrl(
+  file: File,
+  maxBytes = 600000
+): Promise<string> {
   const looksLikeImage =
     file.type.startsWith('image/') ||
     /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(file.name);
@@ -1390,8 +1398,8 @@ export async function compressImageFileToDataUrl(file: File): Promise<string> {
       el.src = objectUrl;
     });
 
-    const maxBytes = 600000;
-    const dimSteps = [1400, 1120, 880, 640];
+    const dimSteps =
+      maxBytes <= 260000 ? [960, 720, 520, 380] : [1400, 1120, 880, 640];
     const qualitySteps = [0.85, 0.72, 0.58, 0.44, 0.34];
 
     for (const maxWidth of dimSteps) {
@@ -1409,12 +1417,9 @@ export async function compressImageFileToDataUrl(file: File): Promise<string> {
       ctx.drawImage(img, 0, 0, targetW, targetH);
 
       for (const q of qualitySteps) {
-        let dataUrl = canvas.toDataURL('image/webp', q);
-        if (!dataUrl.startsWith('data:image/webp')) {
-          dataUrl = canvas.toDataURL('image/jpeg', q);
-        }
-        if (dataUrl.length <= maxBytes) {
-          return dataUrl;
+        const webpUrl = canvas.toDataURL('image/webp', q);
+        if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= maxBytes) {
+          return webpUrl;
         }
         const jpgUrl = canvas.toDataURL('image/jpeg', q);
         if (jpgUrl.length <= maxBytes) {
@@ -1569,6 +1574,92 @@ export async function clearAllHomepageSlides(slides: HomepageSlide[]): Promise<v
     targetCollection: 'homepage_slides',
     targetId: 'all',
     summary: `Cleared ${slides.length} custom homepage slides back to default banner`,
+  });
+}
+
+export async function saveSiteContentConfig(
+  rawConfig: Partial<SiteContentConfig>
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Ingia kama Admin kwanza.');
+
+  const clean = mergeSiteContent(rawConfig);
+
+  for (const [label, src] of [
+    ['Logo', clean.brand.logoUrl],
+    ['Emblem', clean.brand.emblemUrl],
+    ['About photo', clean.about.photoUrl],
+  ] as const) {
+    if (src) {
+      const normalized = normalizeSlideImageInput(src);
+      if (!isValidSlideImageSource(normalized, 255000)) {
+        throw new Error(
+          `${label} si sahihi au ni kubwa mno (>250KB). Tumia linki halali au pakia picha nyepesi.`
+        );
+      }
+    }
+  }
+
+  const normalizedConfig = {
+    brand: {
+      ...clean.brand,
+      logoUrl: clean.brand.logoUrl
+        ? normalizeSlideImageInput(clean.brand.logoUrl).slice(0, 260000)
+        : '',
+      emblemUrl: clean.brand.emblemUrl
+        ? normalizeSlideImageInput(clean.brand.emblemUrl).slice(0, 260000)
+        : '',
+    },
+    hero: clean.hero,
+    quickDock: clean.quickDock,
+    about: {
+      ...clean.about,
+      photoUrl: clean.about.photoUrl
+        ? normalizeSlideImageInput(clean.about.photoUrl).slice(0, 260000)
+        : '',
+    },
+    pillars: clean.pillars,
+    emergency: clean.emergency,
+    cards: clean.cards,
+    updatedBy: uid,
+  };
+
+  if (JSON.stringify(normalizedConfig).length > 900000) {
+    throw new Error(
+      'Ukubwa wa picha zote pamoja umezidi kikomo cha hifadhi. Punguza ukubwa au tumia linki za picha.'
+    );
+  }
+
+  try {
+    await setDoc(doc(db, 'site_content', 'homepage'), {
+      ...normalizedConfig,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'site_content/homepage');
+  }
+
+  await writeAuditLog({
+    action: 'UPDATE_SITE_CONTENT',
+    targetCollection: 'site_content',
+    targetId: 'homepage',
+    summary: 'Updated OILCOM homepage brand, texts, cards, and layout configuration',
+  });
+}
+
+export async function resetSiteContentConfig(): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Ingia kama Admin kwanza.');
+  try {
+    await deleteDoc(doc(db, 'site_content', 'homepage'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'site_content/homepage');
+  }
+  await writeAuditLog({
+    action: 'RESET_SITE_CONTENT',
+    targetCollection: 'site_content',
+    targetId: 'homepage',
+    summary: 'Restored OILCOM homepage CMS content back to factory defaults',
   });
 }
 

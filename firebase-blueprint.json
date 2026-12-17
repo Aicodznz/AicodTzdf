@@ -560,6 +560,23 @@
         "createdAt": { "type": "object" }
       },
       "required": ["orderId", "orderNumber", "customerId", "customerName", "orderKind", "rating", "createdAt"]
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "Admin-managed public website CMS configuration (brand logo/nav/footer, hero headlines & CTAs, quick dock, about/pillars, emergency banner, and card copy).",
+      "type": "object",
+      "properties": {
+        "brand": { "type": "object" },
+        "hero": { "type": "object" },
+        "quickDock": { "type": "array", "maxItems": 4 },
+        "about": { "type": "object" },
+        "pillars": { "type": "object" },
+        "emergency": { "type": "object" },
+        "cards": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "object" }
+      },
+      "required": ["brand", "hero", "quickDock", "about", "pillars", "emergency", "cards", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -592,6 +609,7 @@
     "/station_staff/{staffId}": { "schema": { "$ref": "#/entities/StationStaff" }, "description": "Staff members assigned to specific OILCOM fuel or gas stations." },
     "/homepage_slides/{slideId}": { "schema": { "$ref": "#/entities/HomepageSlide" }, "description": "Public homepage hero images and slideshow photos managed by Admin." },
     "/referral_codes/{code}": { "schema": { "$ref": "#/entities/ReferralCode" }, "description": "Zero-PII lookup index for referral codes." },
-    "/order_reviews/{orderId}": { "schema": { "$ref": "#/entities/OrderReview" }, "description": "Immutable customer ratings and comments for delivered orders." }
+    "/order_reviews/{orderId}": { "schema": { "$ref": "#/entities/OrderReview" }, "description": "Immutable customer ratings and comments for delivered orders." },
+    "/site_content/{docId}": { "schema": { "$ref": "#/entities/SiteContent" }, "description": "Admin-editable bilingual public homepage & brand CMS configuration." }
   }
 }

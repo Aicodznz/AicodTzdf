@@ -431,6 +431,162 @@ export interface ReferralCodeRecord {
   createdAt?: unknown;
 }
 
+export type HeroHeadlineStyle =
+  | 'rise'
+  | 'curtain'
+  | 'words'
+  | 'flip'
+  | 'split'
+  | 'zoom';
+
+export interface SiteHeroHeadline {
+  style: HeroHeadlineStyle;
+  line1Sw: string;
+  line2Sw: string;
+  subSw: string;
+  line1En: string;
+  line2En: string;
+  subEn: string;
+}
+
+export type QuickDockTargetRoute =
+  | 'fuel'
+  | 'gas'
+  | 'orders'
+  | 'rewards'
+  | 'stations'
+  | 'business';
+
+export interface SiteQuickDockItem {
+  route: QuickDockTargetRoute;
+  titleSw: string;
+  subtitleSw: string;
+  titleEn: string;
+  subtitleEn: string;
+}
+
+export interface SiteContentBrand {
+  logoUrl: string;
+  emblemUrl: string;
+  navHomeSw: string;
+  navHomeEn: string;
+  navAboutSw: string;
+  navAboutEn: string;
+  navStationsSw: string;
+  navStationsEn: string;
+  navRatesSw: string;
+  navRatesEn: string;
+  navContactSw: string;
+  navContactEn: string;
+  signInButtonSw: string;
+  signInButtonEn: string;
+  taglineTopSw: string;
+  taglineTopEn: string;
+  footerCompany: string;
+  footerLocation: string;
+  footerPhone: string;
+  footerEmail: string;
+  footerTagline: string;
+  footerSupportSw: string;
+  footerSupportEn: string;
+}
+
+export interface SiteContentHero {
+  headlines: SiteHeroHeadline[];
+  rotationSeconds: number;
+  ctaPrimarySw: string;
+  ctaPrimaryEn: string;
+  ctaPrimaryRoute: QuickDockTargetRoute;
+  ctaSecondarySw: string;
+  ctaSecondaryEn: string;
+  ctaSecondaryRoute: QuickDockTargetRoute;
+}
+
+export interface SiteContentAbout {
+  kickerSw: string;
+  kickerEn: string;
+  summarySw: string;
+  summaryEn: string;
+  buttonSw: string;
+  buttonEn: string;
+  photoUrl: string;
+  modalEyebrow: string;
+  modalTitleSw: string;
+  modalTitleEn: string;
+  modalBodySw: string;
+  modalBodyEn: string;
+  modalProductsTitleSw: string;
+  modalProductsTitleEn: string;
+  modalProductsBodySw: string;
+  modalProductsBodyEn: string;
+  modalServicesTitleSw: string;
+  modalServicesTitleEn: string;
+  modalServicesBodySw: string;
+  modalServicesBodyEn: string;
+}
+
+export interface SiteContentPillars {
+  missionTitleSw: string;
+  missionTitleEn: string;
+  missionBodySw: string;
+  missionBodyEn: string;
+  visionTitleSw: string;
+  visionTitleEn: string;
+  visionBodySw: string;
+  visionBodyEn: string;
+  valuesTitleSw: string;
+  valuesTitleEn: string;
+  valuesSw: string[];
+  valuesEn: string[];
+}
+
+export interface SiteContentEmergency {
+  enabled: boolean;
+  titleSw: string;
+  titleEn: string;
+  subtitleSw: string;
+  subtitleEn: string;
+  buttonSw: string;
+  buttonEn: string;
+}
+
+export interface SiteContentCards {
+  ratesTitleSw: string;
+  ratesTitleEn: string;
+  ratesPetrolLabel: string;
+  ratesDieselLabel: string;
+  ratesGasLabel: string;
+  petrolOverrideTzs: number;
+  dieselOverrideTzs: number;
+  lpg15OverrideTzs: number;
+  ratesOrderFuelSw: string;
+  ratesOrderFuelEn: string;
+  ratesOrderGasSw: string;
+  ratesOrderGasEn: string;
+  accountTitleSw: string;
+  accountTitleEn: string;
+  accountBulletsSw: string[];
+  accountBulletsEn: string[];
+  accountCtaSw: string;
+  accountCtaEn: string;
+  promosTitleSw: string;
+  promosTitleEn: string;
+  promosLinkSw: string;
+  promosLinkEn: string;
+}
+
+export interface SiteContentConfig {
+  brand: SiteContentBrand;
+  hero: SiteContentHero;
+  quickDock: SiteQuickDockItem[];
+  about: SiteContentAbout;
+  pillars: SiteContentPillars;
+  emergency: SiteContentEmergency;
+  cards: SiteContentCards;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
 export type AppRoute =
   | 'home'
   | 'fuel'

@@ -1,4 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+
+interface SiteBrandOverrides {
+  logoUrl?: string;
+  emblemUrl?: string;
+}
+
+const SiteBrandContext = createContext<SiteBrandOverrides>({});
+
+export function SiteBrandProvider({
+  logoUrl,
+  emblemUrl,
+  children,
+}: {
+  logoUrl?: string;
+  emblemUrl?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <SiteBrandContext.Provider value={{ logoUrl, emblemUrl }}>
+      {children}
+    </SiteBrandContext.Provider>
+  );
+}
 
 const LOGO_EMBLEM_SRC =
   '/assets/aistudio/Glossy_Camel_Crest_Emblem_a2cca961.png';
@@ -393,16 +416,27 @@ export function OilcomCamelMark({
   className?: string;
 }) {
   const transparentEmblem = useTransparentEmblemLogo();
+  const { emblemUrl } = useContext(SiteBrandContext);
+  const [customFailed, setCustomFailed] = useState(false);
+
+  useEffect(() => {
+    setCustomFailed(false);
+  }, [emblemUrl]);
+
+  const useCustomEmblem = Boolean(emblemUrl && !customFailed);
 
   return (
     <span
       className={`inline-flex items-center justify-center shrink-0 ${className}`}
     >
       <img
-        src={transparentEmblem || LOGO_EMBLEM_SRC}
+        src={useCustomEmblem ? emblemUrl : transparentEmblem || LOGO_EMBLEM_SRC}
         alt="OILCOM Emblem"
+        onError={() => {
+          if (useCustomEmblem) setCustomFailed(true);
+        }}
         className={`w-full h-full object-contain drop-shadow-[0_2px_8px_rgba(255,255,255,0.28)] transition-opacity duration-150 ${
-          transparentEmblem ? 'opacity-100' : 'opacity-0'
+          useCustomEmblem || transparentEmblem ? 'opacity-100' : 'opacity-0'
         }`}
       />
     </span>
@@ -416,23 +450,43 @@ export function OilcomFullLogo({
 }) {
   const transparentEmblem = useTransparentEmblemLogo();
   const transparentWordmark = useTransparentOfficialLogo();
+  const { logoUrl, emblemUrl } = useContext(SiteBrandContext);
+  const [customLogoFailed, setCustomLogoFailed] = useState(false);
+  const [customEmblemFailed, setCustomEmblemFailed] = useState(false);
+
+  useEffect(() => {
+    setCustomLogoFailed(false);
+  }, [logoUrl]);
+
+  useEffect(() => {
+    setCustomEmblemFailed(false);
+  }, [emblemUrl]);
+
+  const useCustomLogo = Boolean(logoUrl && !customLogoFailed);
+  const useCustomEmblem = Boolean(emblemUrl && !customEmblemFailed);
 
   return (
     <span
       className={`inline-flex flex-col items-center justify-center gap-2 shrink-0 ${className}`}
     >
       <img
-        src={transparentEmblem || LOGO_EMBLEM_SRC}
+        src={useCustomEmblem ? emblemUrl : transparentEmblem || LOGO_EMBLEM_SRC}
         alt="OILCOM Camel Emblem"
+        onError={() => {
+          if (useCustomEmblem) setCustomEmblemFailed(true);
+        }}
         className={`w-24 h-24 sm:w-28 sm:h-28 object-contain drop-shadow-[0_4px_16px_rgba(255,255,255,0.28)] transition-opacity duration-150 ${
-          transparentEmblem ? 'opacity-100' : 'opacity-0'
+          useCustomEmblem || transparentEmblem ? 'opacity-100' : 'opacity-0'
         }`}
       />
       <img
-        src={transparentWordmark || LOGO_OFFICIAL_SRC}
+        src={useCustomLogo ? logoUrl : transparentWordmark || LOGO_OFFICIAL_SRC}
         alt="OILCOM Official Logo"
+        onError={() => {
+          if (useCustomLogo) setCustomLogoFailed(true);
+        }}
         className={`w-full h-auto max-h-20 object-contain drop-shadow-[0_2px_12px_rgba(255,255,255,0.38)] transition-opacity duration-150 ${
-          transparentWordmark ? 'opacity-100' : 'opacity-0'
+          useCustomLogo || transparentWordmark ? 'opacity-100' : 'opacity-0'
         }`}
       />
     </span>
@@ -446,23 +500,56 @@ export function OilcomWordmark({
 }) {
   const transparentEmblem = useTransparentEmblemLogo();
   const transparentWordmark = useTransparentOfficialLogo();
+  const { logoUrl, emblemUrl } = useContext(SiteBrandContext);
+  const [customLogoFailed, setCustomLogoFailed] = useState(false);
+  const [customEmblemFailed, setCustomEmblemFailed] = useState(false);
+
+  useEffect(() => {
+    setCustomLogoFailed(false);
+  }, [logoUrl]);
+
+  useEffect(() => {
+    setCustomEmblemFailed(false);
+  }, [emblemUrl]);
+
+  const useCustomLogo = Boolean(logoUrl && !customLogoFailed);
+  const useCustomEmblem = Boolean(emblemUrl && !customEmblemFailed);
+
+  if (useCustomLogo && !useCustomEmblem) {
+    return (
+      <span className={`inline-flex items-center gap-1.5 shrink-0 ${className}`}>
+        <img
+          src={logoUrl}
+          alt="Brand Logo"
+          onError={() => setCustomLogoFailed(true)}
+          className="h-full w-auto max-w-[180px] object-contain"
+        />
+      </span>
+    );
+  }
 
   return (
     <span
       className={`inline-flex items-center gap-1.5 shrink-0 ${className}`}
     >
       <img
-        src={transparentEmblem || LOGO_EMBLEM_SRC}
+        src={useCustomEmblem ? emblemUrl : transparentEmblem || LOGO_EMBLEM_SRC}
         alt="OILCOM Camel"
+        onError={() => {
+          if (useCustomEmblem) setCustomEmblemFailed(true);
+        }}
         className={`h-full w-auto aspect-square object-contain drop-shadow-[0_2px_6px_rgba(255,255,255,0.28)] shrink-0 transition-opacity duration-150 ${
-          transparentEmblem ? 'opacity-100' : 'opacity-0'
+          useCustomEmblem || transparentEmblem ? 'opacity-100' : 'opacity-0'
         }`}
       />
       <img
-        src={transparentWordmark || LOGO_OFFICIAL_SRC}
+        src={useCustomLogo ? logoUrl : transparentWordmark || LOGO_OFFICIAL_SRC}
         alt="Oilcom"
+        onError={() => {
+          if (useCustomLogo) setCustomLogoFailed(true);
+        }}
         className={`h-[94%] w-auto object-contain drop-shadow-[0_1px_10px_rgba(255,255,255,0.42)] transition-opacity duration-150 ${
-          transparentWordmark ? 'opacity-100' : 'opacity-0'
+          useCustomLogo || transparentWordmark ? 'opacity-100' : 'opacity-0'
         }`}
       />
     </span>

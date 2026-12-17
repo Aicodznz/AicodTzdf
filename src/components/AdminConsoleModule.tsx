@@ -85,6 +85,7 @@ import type {
   ProvisionedRole,
   RewardsTransaction,
   RoleProvision,
+  SiteContentConfig,
   Station,
   StationStaffMember,
   StationStaffRole,
@@ -97,6 +98,7 @@ import { MapLocationPickerModal } from './MapLocationPickerModal';
 import { formatTimestamp, formatTzs } from './OilcomBrand';
 import { OrderTrackingMap } from './OrderTrackingMap';
 import { ReceiptPreviewModal } from './ReceiptPreviewModal';
+import { SiteContentManager } from './SiteContentManager';
 
 interface AdminConsoleModuleProps {
   lang: Language;
@@ -116,6 +118,7 @@ interface AdminConsoleModuleProps {
   settings: SystemSettings;
   promotions?: Promotion[];
   homepageSlides?: HomepageSlide[];
+  siteContent?: Partial<SiteContentConfig> | null;
   googleMapsApiKey?: string;
 }
 
@@ -137,6 +140,7 @@ export function AdminConsoleModule({
   settings,
   promotions = [],
   homepageSlides = [],
+  siteContent,
   googleMapsApiKey = '',
 }: AdminConsoleModuleProps) {
   const [tab, setTab] = useState<
@@ -1004,7 +1008,7 @@ export function AdminConsoleModule({
             ['overview', 'Analytics'],
             ['notifications', lang === 'sw' ? 'Tuma Taarifa' : 'Notifications'],
             ['orders', lang === 'sw' ? `Oda & Dharura (${orders.length})` : `Orders & Emergency (${orders.length})`],
-            ['media', lang === 'sw' ? 'Picha za Mbele' : 'Hero Photos'],
+            ['media', lang === 'sw' ? 'Hariri Tovuti (CMS)' : 'Edit Site (CMS)'],
             ['gis', lang === 'sw' ? 'GIS & Upanuzi' : 'GIS Intelligence'],
             ['users', `Users (${users.length})`],
             ['businesses', `Businesses (${businesses.length})`],
@@ -3502,23 +3506,11 @@ export function AdminConsoleModule({
       )}
 
       {tab === 'media' && (
-        <div className="rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
-                {lang === 'sw'
-                  ? 'Picha za Homepage (Pakia au Weka Linki)'
-                  : 'Homepage Hero Photos (Upload or Paste Link)'}
-              </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                {lang === 'sw'
-                  ? 'Pakia picha moja au nyingi kutoka kifaa chako, au weka linki ya picha (https://...) ili kuonekana kwenye ukurasa wa mwanzo.'
-                  : 'Upload one or multiple photos from your device, or paste image URLs (https://...) to update the public homepage slideshow.'}
-              </p>
-            </div>
-          </div>
-          <HomepageSlidesManager lang={lang} slides={homepageSlides} />
-        </div>
+        <SiteContentManager
+          lang={lang}
+          siteContent={siteContent}
+          homepageSlides={homepageSlides}
+        />
       )}
 
       {tab === 'notifications' && (

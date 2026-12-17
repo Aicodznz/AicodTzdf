@@ -48,6 +48,7 @@ import {
   OilcomCamelMark,
   OilcomFullLogo,
   OilcomWordmark,
+  SiteBrandProvider,
 } from './components/OilcomBrand';
 import { OrdersAndPaymentsModule } from './components/OrdersAndPaymentsModule';
 import { ProfileAndSupportModule } from './components/ProfileAndSupportModule';
@@ -68,6 +69,7 @@ import {
   ensureUserDocuments,
   seedCatalogIfAdmin,
 } from './lib/seedData';
+import { DEFAULT_SITE_CONTENT, mergeSiteContent } from './lib/siteContent';
 import type {
   AgentInventoryItem,
   AgentProfile,
@@ -92,6 +94,7 @@ import type {
   RewardsAccount,
   RewardsTransaction,
   RoleProvision,
+  SiteContentConfig,
   Station,
   StationStaffMember,
   StockMovement,
@@ -244,6 +247,7 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [homepageSlides, setHomepageSlides] = useState<HomepageSlide[]>([]);
   const [adminHomepageSlides, setAdminHomepageSlides] = useState<HomepageSlide[]>([]);
+  const [siteContent, setSiteContent] = useState<SiteContentConfig>(DEFAULT_SITE_CONTENT);
 
   useEffect(() => {
     if (authReady && !fbUser && pendingPayQrToken) {
@@ -384,6 +388,26 @@ export default function App() {
       },
       (err) => {
         console.warn('Public homepage slides listener fallback:', err);
+      }
+    );
+    return unsub;
+  }, []);
+
+  // Public pre-login Site Content CMS listener (live branding, hero copy, pillars, rates & footer)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'site_content', 'homepage'),
+      (snap) => {
+        if (snap.exists()) {
+          setSiteContent(
+            mergeSiteContent(snap.data() as Partial<SiteContentConfig>)
+          );
+        } else {
+          setSiteContent(DEFAULT_SITE_CONTENT);
+        }
+      },
+      (err) => {
+        console.warn('Public site_content listener fallback:', err);
       }
     );
     return unsub;
@@ -1377,7 +1401,10 @@ export default function App() {
   if (!fbUser || !effectiveUser) {
     if (showAuthScreen) {
       return (
-        <>
+        <SiteBrandProvider
+          logoUrl={siteContent.brand.logoUrl}
+          emblemUrl={siteContent.brand.emblemUrl}
+        >
           <AuthScreen
             lang={lang}
             setLang={setLang}
@@ -1388,7 +1415,7 @@ export default function App() {
               setShowAuthScreen(false);
             }}
           />
-        </>
+        </SiteBrandProvider>
       );
     }
 
@@ -1414,160 +1441,173 @@ export default function App() {
     };
 
     return (
-      <div
-        className={`flex flex-col bg-[#EEF3FA] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 ${
-          guestRoute === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
-        }`}
+      <SiteBrandProvider
+        logoUrl={siteContent.brand.logoUrl}
+        emblemUrl={siteContent.brand.emblemUrl}
       >
-        {/* Single-Row Sticky 3-Zone Corporate Header */}
-        <header
-          className={`sticky top-0 z-30 bg-white dark:bg-[#0B1326] ${
-            guestRoute === 'home'
-              ? 'border-b-0 shadow-none'
-              : 'border-b border-neutral-200/90 dark:border-blue-950 shadow-sm'
+        <div
+          className={`flex flex-col bg-[#EEF3FA] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 ${
+            guestRoute === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
           }`}
         >
-          <div
-            className={`w-full px-3 sm:px-6 lg:px-10 flex items-center justify-between gap-2 sm:gap-6 ${
-              guestRoute === 'stations'
-                ? 'h-12 sm:h-[64px]'
-                : 'h-[52px] sm:h-[64px]'
+          {/* Single-Row Sticky 3-Zone Corporate Header */}
+          <header
+            className={`sticky top-0 z-30 bg-white dark:bg-[#0B1326] ${
+              guestRoute === 'home'
+                ? 'border-b-0 shadow-none'
+                : 'border-b border-neutral-200/90 dark:border-blue-950 shadow-sm'
             }`}
           >
-            {/* Zone 1: Brand Wordmark */}
-            <button
-              type="button"
-              onClick={() => handleGuestNavigate('home')}
-              className="flex items-center shrink-0 cursor-pointer"
+            <div
+              className={`w-full px-3 sm:px-6 lg:px-10 flex items-center justify-between gap-2 sm:gap-6 ${
+                guestRoute === 'stations'
+                  ? 'h-12 sm:h-[64px]'
+                  : 'h-[52px] sm:h-[64px]'
+              }`}
             >
-              <OilcomWordmark
-                className={
-                  guestRoute === 'stations'
-                    ? 'h-7 sm:h-11 lg:h-12'
-                    : 'h-8 min-[390px]:h-9 sm:h-11 lg:h-12'
-                }
-              />
-            </button>
-
-            {/* Zone 2: Concise 5-Item Desktop Navigation */}
-            <nav
-              aria-label="Primary navigation"
-              className="hidden lg:flex items-center gap-6 xl:gap-8 text-[13.5px] font-bold"
-            >
+              {/* Zone 1: Brand Wordmark */}
               <button
                 type="button"
                 onClick={() => handleGuestNavigate('home')}
-                className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  guestRoute === 'home'
-                    ? 'border-[#D92027] text-[#D92027] dark:text-[#F5B800] dark:border-[#F5B800]'
-                    : 'border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
-                }`}
+                className="flex items-center shrink-0 cursor-pointer"
               >
-                {t(lang, 'navHome')}
+                <OilcomWordmark
+                  className={
+                    guestRoute === 'stations'
+                      ? 'h-7 sm:h-11 lg:h-12'
+                      : 'h-8 min-[390px]:h-9 sm:h-11 lg:h-12'
+                  }
+                />
               </button>
-              <button
-                type="button"
-                onClick={() => scrollToHomeSection('kuhusu-oilcom')}
-                className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {lang === 'sw' ? 'Kuhusu Sisi' : 'About Us'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGuestNavigate('stations')}
-                className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  guestRoute === 'stations'
-                    ? 'border-[#D92027] text-[#D92027] dark:text-[#F5B800] dark:border-[#F5B800]'
-                    : 'border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
-                }`}
-              >
-                {lang === 'sw' ? 'Vituo Yetu' : 'Stations'}
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToHomeSection('bei-na-ofa')}
-                className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {lang === 'sw' ? 'Bei & Ofa' : 'Rates & Offers'}
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToHomeSection('mawasiliano')}
-                className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {lang === 'sw' ? 'Mawasiliano' : 'Contact'}
-              </button>
-            </nav>
 
-            {/* Zone 3: Compact Theme + Language Switcher & Primary Sign In CTA */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
-                aria-label="Toggle language"
-                className="min-h-[36px] px-2.5 rounded-lg bg-neutral-100 dark:bg-blue-950/60 hover:bg-neutral-200 dark:hover:bg-blue-900/70 text-[#0B2A6F] dark:text-[#F5B800] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              {/* Zone 2: Concise 5-Item Desktop Navigation */}
+              <nav
+                aria-label="Primary navigation"
+                className="hidden lg:flex items-center gap-6 xl:gap-8 text-[13.5px] font-bold"
               >
-                <Globe className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
-                <span>{lang.toUpperCase()}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                aria-label="Toggle theme"
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-neutral-100 dark:bg-blue-950/60 hover:bg-neutral-200 dark:hover:bg-blue-900/70 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
-              >
-                {theme === 'light' ? (
-                  <Moon className="w-4 h-4" />
-                ) : (
-                  <Sun className="w-4 h-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
+                <button
+                  type="button"
+                  onClick={() => handleGuestNavigate('home')}
+                  className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    guestRoute === 'home'
+                      ? 'border-[#D92027] text-[#D92027] dark:text-[#F5B800] dark:border-[#F5B800]'
+                      : 'border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
+                  }`}
+                >
+                  {lang === 'sw' ? siteContent.brand.navHomeSw : siteContent.brand.navHomeEn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToHomeSection('kuhusu-oilcom')}
+                  className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {lang === 'sw' ? siteContent.brand.navAboutSw : siteContent.brand.navAboutEn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGuestNavigate('stations')}
+                  className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    guestRoute === 'stations'
+                      ? 'border-[#D92027] text-[#D92027] dark:text-[#F5B800] dark:border-[#F5B800]'
+                      : 'border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800]'
+                  }`}
+                >
+                  {lang === 'sw'
+                    ? siteContent.brand.navStationsSw
+                    : siteContent.brand.navStationsEn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToHomeSection('bei-na-ofa')}
+                  className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {lang === 'sw' ? siteContent.brand.navRatesSw : siteContent.brand.navRatesEn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToHomeSection('mawasiliano')}
+                  className="py-2 border-b-2 border-transparent text-[#081A4B] dark:text-neutral-200 hover:text-[#D92027] dark:hover:text-[#F5B800] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {lang === 'sw'
+                    ? siteContent.brand.navContactSw
+                    : siteContent.brand.navContactEn}
+                </button>
+              </nav>
+
+              {/* Zone 3: Compact Theme + Language Switcher & Primary Sign In CTA */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLang(lang === 'sw' ? 'en' : 'sw')}
+                  aria-label="Toggle language"
+                  className="min-h-[36px] px-2.5 rounded-lg bg-neutral-100 dark:bg-blue-950/60 hover:bg-neutral-200 dark:hover:bg-blue-900/70 text-[#0B2A6F] dark:text-[#F5B800] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Globe className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+                  <span>{lang.toUpperCase()}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                  aria-label="Toggle theme"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-neutral-100 dark:bg-blue-950/60 hover:bg-neutral-200 dark:hover:bg-blue-900/70 text-[#0B2A6F] dark:text-[#F5B800] cursor-pointer transition-colors"
+                >
+                  {theme === 'light' ? (
+                    <Moon className="w-4 h-4" />
+                  ) : (
+                    <Sun className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingAuthRoute(null);
+                    setShowAuthScreen(true);
+                  }}
+                  className="rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.28)] transition-colors min-h-[36px] sm:min-h-0 px-3.5 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]"
+                >
+                  <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'sw'
+                      ? siteContent.brand.signInButtonSw
+                      : siteContent.brand.signInButtonEn}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Public Page Content — Full-Bleed Edge-to-Edge (with mobile bottom nav clearance) */}
+          <main
+            className={`flex-1 w-full min-w-0 p-0 ${
+              guestRoute === 'stations'
+                ? 'min-h-0 flex flex-col pb-[58px] lg:pb-0'
+                : 'pb-[82px] lg:pb-0'
+            }`}
+          >
+            {guestRoute === 'home' ? (
+              <HomeDashboard
+                lang={lang}
+                user={null}
+                effectiveRole="customer"
+                rewards={null}
+                orders={[]}
+                promotions={promotions}
+                products={products}
+                stations={stations}
+                homepageSlides={homepageSlides}
+                siteContent={siteContent}
+                onNavigate={handleGuestNavigate}
+                onRequestEmergencyFuel={() => {
+                  setFuelEmergencyMode(true);
+                  setPendingAuthRoute('fuel');
+                  setShowAuthScreen(true);
+                }}
+                onOpenAuth={() => {
                   setPendingAuthRoute(null);
                   setShowAuthScreen(true);
                 }}
-                className="rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(217,32,39,0.28)] transition-colors min-h-[36px] sm:min-h-0 px-3.5 sm:px-5 py-1.5 sm:py-2 text-[11px] sm:text-[13px]"
-              >
-                <UserIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>{lang === 'sw' ? 'Ingia / Sajili' : 'Sign In / Register'}</span>
-              </button>
-            </div>
-          </div>
-        </header>
-
-        {/* Public Page Content — Full-Bleed Edge-to-Edge (with mobile bottom nav clearance) */}
-        <main
-          className={`flex-1 w-full min-w-0 p-0 ${
-            guestRoute === 'stations'
-              ? 'min-h-0 flex flex-col pb-[58px] lg:pb-0'
-              : 'pb-[82px] lg:pb-0'
-          }`}
-        >
-          {guestRoute === 'home' ? (
-            <HomeDashboard
-              lang={lang}
-              user={null}
-              effectiveRole="customer"
-              rewards={null}
-              orders={[]}
-              promotions={promotions}
-              products={products}
-              stations={stations}
-              homepageSlides={homepageSlides}
-              onNavigate={handleGuestNavigate}
-              onRequestEmergencyFuel={() => {
-                setFuelEmergencyMode(true);
-                setPendingAuthRoute('fuel');
-                setShowAuthScreen(true);
-              }}
-              onOpenAuth={() => {
-                setPendingAuthRoute(null);
-                setShowAuthScreen(true);
-              }}
-            />
-          ) : (
+              />
+            ) : (
             <StationsMapModule
               lang={lang}
               stations={stations}
@@ -1592,12 +1632,18 @@ export default function App() {
           items={[
             {
               id: 'home',
-              label: t(lang, 'navHome'),
+              label:
+                lang === 'sw'
+                  ? siteContent.brand.navHomeSw
+                  : siteContent.brand.navHomeEn,
               icon: Home,
             },
             {
               id: 'stations',
-              label: lang === 'sw' ? 'Vituo Yetu' : 'Stations',
+              label:
+                lang === 'sw'
+                  ? siteContent.brand.navStationsSw
+                  : siteContent.brand.navStationsEn,
               icon: MapPin,
             },
             {
@@ -1612,7 +1658,8 @@ export default function App() {
             },
           ]}
         />
-      </div>
+        </div>
+      </SiteBrandProvider>
     );
   }
 
@@ -1674,11 +1721,15 @@ export default function App() {
   };
 
   return (
-    <div
-      className={`overflow-x-hidden bg-[#F4F7FB] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 flex flex-col ${
-        route === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
-      }`}
+    <SiteBrandProvider
+      logoUrl={siteContent.brand.logoUrl}
+      emblemUrl={siteContent.brand.emblemUrl}
     >
+      <div
+        className={`overflow-x-hidden bg-[#F4F7FB] dark:bg-[#060B18] text-neutral-900 dark:text-neutral-100 flex flex-col ${
+          route === 'stations' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+        }`}
+      >
       <div className="flex flex-1 min-h-0">
         {/* Desktop Collapsible Sidebar (260px expanded <-> 76px compact icon rail) */}
         <aside
@@ -2313,6 +2364,7 @@ export default function App() {
                 adminHomepageSlides={
                   bootstrappedAdmin ? adminHomepageSlides : homepageSlides
                 }
+                siteContent={siteContent}
                 onNavigate={navigate}
                 onRequestEmergencyFuel={() => {
                   setFuelEmergencyMode(true);
@@ -2482,6 +2534,7 @@ export default function App() {
                 homepageSlides={
                   bootstrappedAdmin ? adminHomepageSlides : homepageSlides
                 }
+                siteContent={siteContent}
                 googleMapsApiKey={googleMapsApiKey}
               />
             )}
@@ -2607,6 +2660,7 @@ export default function App() {
       )}
 
       <OfflineIndicator lang={lang} />
-    </div>
+      </div>
+    </SiteBrandProvider>
   );
 }

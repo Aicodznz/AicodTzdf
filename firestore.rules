@@ -574,6 +574,184 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSiteBrand(b) {
+      return b is map
+        && b.keys().hasAll([
+          'logoUrl', 'emblemUrl', 'navHomeSw', 'navHomeEn', 'navAboutSw', 'navAboutEn',
+          'navStationsSw', 'navStationsEn', 'navRatesSw', 'navRatesEn', 'navContactSw', 'navContactEn',
+          'signInButtonSw', 'signInButtonEn', 'taglineTopSw', 'taglineTopEn',
+          'footerCompany', 'footerLocation', 'footerPhone', 'footerEmail',
+          'footerTagline', 'footerSupportSw', 'footerSupportEn'
+        ])
+        && b.keys().hasOnly([
+          'logoUrl', 'emblemUrl', 'navHomeSw', 'navHomeEn', 'navAboutSw', 'navAboutEn',
+          'navStationsSw', 'navStationsEn', 'navRatesSw', 'navRatesEn', 'navContactSw', 'navContactEn',
+          'signInButtonSw', 'signInButtonEn', 'taglineTopSw', 'taglineTopEn',
+          'footerCompany', 'footerLocation', 'footerPhone', 'footerEmail',
+          'footerTagline', 'footerSupportSw', 'footerSupportEn'
+        ])
+        && isValidString(b.logoUrl, 0, 260000)
+        && isValidString(b.emblemUrl, 0, 260000)
+        && isValidString(b.navHomeSw, 1, 32) && isValidString(b.navHomeEn, 1, 32)
+        && isValidString(b.navAboutSw, 1, 32) && isValidString(b.navAboutEn, 1, 32)
+        && isValidString(b.navStationsSw, 1, 32) && isValidString(b.navStationsEn, 1, 32)
+        && isValidString(b.navRatesSw, 1, 32) && isValidString(b.navRatesEn, 1, 32)
+        && isValidString(b.navContactSw, 1, 32) && isValidString(b.navContactEn, 1, 32)
+        && isValidString(b.signInButtonSw, 1, 36) && isValidString(b.signInButtonEn, 1, 36)
+        && isValidString(b.taglineTopSw, 1, 100) && isValidString(b.taglineTopEn, 1, 100)
+        && isValidString(b.footerCompany, 1, 80) && isValidString(b.footerLocation, 1, 80)
+        && isValidString(b.footerPhone, 1, 32) && isValidString(b.footerEmail, 1, 120)
+        && isValidString(b.footerTagline, 1, 100)
+        && isValidString(b.footerSupportSw, 1, 48) && isValidString(b.footerSupportEn, 1, 48);
+    }
+
+    function isValidSiteHeadline(h) {
+      return h is map
+        && h.keys().hasAll(['style', 'line1Sw', 'line2Sw', 'subSw', 'line1En', 'line2En', 'subEn'])
+        && h.keys().hasOnly(['style', 'line1Sw', 'line2Sw', 'subSw', 'line1En', 'line2En', 'subEn'])
+        && h.style in ['rise', 'curtain', 'words', 'flip', 'split', 'zoom']
+        && isValidString(h.line1Sw, 1, 48) && isValidString(h.line2Sw, 1, 48)
+        && isValidString(h.subSw, 1, 220)
+        && isValidString(h.line1En, 1, 48) && isValidString(h.line2En, 1, 48)
+        && isValidString(h.subEn, 1, 220);
+    }
+
+    function isValidSiteHero(h) {
+      return h is map
+        && h.keys().hasAll([
+          'headlines', 'rotationSeconds', 'ctaPrimarySw', 'ctaPrimaryEn',
+          'ctaPrimaryRoute', 'ctaSecondarySw', 'ctaSecondaryEn', 'ctaSecondaryRoute'
+        ])
+        && h.keys().hasOnly([
+          'headlines', 'rotationSeconds', 'ctaPrimarySw', 'ctaPrimaryEn',
+          'ctaPrimaryRoute', 'ctaSecondarySw', 'ctaSecondaryEn', 'ctaSecondaryRoute'
+        ])
+        && h.headlines is list && h.headlines.size() >= 1 && h.headlines.size() <= 8
+        && isValidSiteHeadline(h.headlines[0])
+        && (h.rotationSeconds is int || h.rotationSeconds is float)
+        && h.rotationSeconds >= 2 && h.rotationSeconds <= 15
+        && isValidString(h.ctaPrimarySw, 1, 40) && isValidString(h.ctaPrimaryEn, 1, 40)
+        && h.ctaPrimaryRoute in ['fuel', 'gas', 'orders', 'rewards', 'stations', 'business']
+        && isValidString(h.ctaSecondarySw, 1, 40) && isValidString(h.ctaSecondaryEn, 1, 40)
+        && h.ctaSecondaryRoute in ['fuel', 'gas', 'orders', 'rewards', 'stations', 'business'];
+    }
+
+    function isValidSiteDockItem(d) {
+      return d is map
+        && d.keys().hasAll(['route', 'titleSw', 'subtitleSw', 'titleEn', 'subtitleEn'])
+        && d.keys().hasOnly(['route', 'titleSw', 'subtitleSw', 'titleEn', 'subtitleEn'])
+        && d.route in ['fuel', 'gas', 'orders', 'rewards', 'stations', 'business']
+        && isValidString(d.titleSw, 1, 40) && isValidString(d.subtitleSw, 1, 60)
+        && isValidString(d.titleEn, 1, 40) && isValidString(d.subtitleEn, 1, 60);
+    }
+
+    function isValidSiteAbout(a) {
+      return a is map
+        && a.keys().hasAll([
+          'kickerSw', 'kickerEn', 'summarySw', 'summaryEn', 'buttonSw', 'buttonEn', 'photoUrl',
+          'modalEyebrow', 'modalTitleSw', 'modalTitleEn', 'modalBodySw', 'modalBodyEn',
+          'modalProductsTitleSw', 'modalProductsTitleEn', 'modalProductsBodySw', 'modalProductsBodyEn',
+          'modalServicesTitleSw', 'modalServicesTitleEn', 'modalServicesBodySw', 'modalServicesBodyEn'
+        ])
+        && a.keys().hasOnly([
+          'kickerSw', 'kickerEn', 'summarySw', 'summaryEn', 'buttonSw', 'buttonEn', 'photoUrl',
+          'modalEyebrow', 'modalTitleSw', 'modalTitleEn', 'modalBodySw', 'modalBodyEn',
+          'modalProductsTitleSw', 'modalProductsTitleEn', 'modalProductsBodySw', 'modalProductsBodyEn',
+          'modalServicesTitleSw', 'modalServicesTitleEn', 'modalServicesBodySw', 'modalServicesBodyEn'
+        ])
+        && isValidString(a.kickerSw, 1, 48) && isValidString(a.kickerEn, 1, 48)
+        && isValidString(a.summarySw, 1, 320) && isValidString(a.summaryEn, 1, 320)
+        && isValidString(a.buttonSw, 1, 32) && isValidString(a.buttonEn, 1, 32)
+        && isValidString(a.photoUrl, 0, 260000)
+        && isValidString(a.modalEyebrow, 1, 80)
+        && isValidString(a.modalTitleSw, 1, 80) && isValidString(a.modalTitleEn, 1, 80)
+        && isValidString(a.modalBodySw, 1, 600) && isValidString(a.modalBodyEn, 1, 600)
+        && isValidString(a.modalProductsTitleSw, 1, 60) && isValidString(a.modalProductsTitleEn, 1, 60)
+        && isValidString(a.modalProductsBodySw, 1, 240) && isValidString(a.modalProductsBodyEn, 1, 240)
+        && isValidString(a.modalServicesTitleSw, 1, 60) && isValidString(a.modalServicesTitleEn, 1, 60)
+        && isValidString(a.modalServicesBodySw, 1, 240) && isValidString(a.modalServicesBodyEn, 1, 240);
+    }
+
+    function isValidSitePillars(p) {
+      return p is map
+        && p.keys().hasAll([
+          'missionTitleSw', 'missionTitleEn', 'missionBodySw', 'missionBodyEn',
+          'visionTitleSw', 'visionTitleEn', 'visionBodySw', 'visionBodyEn',
+          'valuesTitleSw', 'valuesTitleEn', 'valuesSw', 'valuesEn'
+        ])
+        && p.keys().hasOnly([
+          'missionTitleSw', 'missionTitleEn', 'missionBodySw', 'missionBodyEn',
+          'visionTitleSw', 'visionTitleEn', 'visionBodySw', 'visionBodyEn',
+          'valuesTitleSw', 'valuesTitleEn', 'valuesSw', 'valuesEn'
+        ])
+        && isValidString(p.missionTitleSw, 1, 48) && isValidString(p.missionTitleEn, 1, 48)
+        && isValidString(p.missionBodySw, 1, 280) && isValidString(p.missionBodyEn, 1, 280)
+        && isValidString(p.visionTitleSw, 1, 48) && isValidString(p.visionTitleEn, 1, 48)
+        && isValidString(p.visionBodySw, 1, 280) && isValidString(p.visionBodyEn, 1, 280)
+        && isValidString(p.valuesTitleSw, 1, 48) && isValidString(p.valuesTitleEn, 1, 48)
+        && p.valuesSw is list && p.valuesSw.size() >= 1 && p.valuesSw.size() <= 6 && p.valuesSw[0] is string
+        && p.valuesEn is list && p.valuesEn.size() >= 1 && p.valuesEn.size() <= 6 && p.valuesEn[0] is string;
+    }
+
+    function isValidSiteEmergency(e) {
+      return e is map
+        && e.keys().hasAll(['enabled', 'titleSw', 'titleEn', 'subtitleSw', 'subtitleEn', 'buttonSw', 'buttonEn'])
+        && e.keys().hasOnly(['enabled', 'titleSw', 'titleEn', 'subtitleSw', 'subtitleEn', 'buttonSw', 'buttonEn'])
+        && e.enabled is bool
+        && isValidString(e.titleSw, 1, 140) && isValidString(e.titleEn, 1, 140)
+        && isValidString(e.subtitleSw, 1, 240) && isValidString(e.subtitleEn, 1, 240)
+        && isValidString(e.buttonSw, 1, 40) && isValidString(e.buttonEn, 1, 40);
+    }
+
+    function isValidSiteCards(c) {
+      return c is map
+        && c.keys().hasAll([
+          'ratesTitleSw', 'ratesTitleEn', 'ratesPetrolLabel', 'ratesDieselLabel', 'ratesGasLabel',
+          'petrolOverrideTzs', 'dieselOverrideTzs', 'lpg15OverrideTzs',
+          'ratesOrderFuelSw', 'ratesOrderFuelEn', 'ratesOrderGasSw', 'ratesOrderGasEn',
+          'accountTitleSw', 'accountTitleEn', 'accountBulletsSw', 'accountBulletsEn',
+          'accountCtaSw', 'accountCtaEn', 'promosTitleSw', 'promosTitleEn',
+          'promosLinkSw', 'promosLinkEn'
+        ])
+        && c.keys().hasOnly([
+          'ratesTitleSw', 'ratesTitleEn', 'ratesPetrolLabel', 'ratesDieselLabel', 'ratesGasLabel',
+          'petrolOverrideTzs', 'dieselOverrideTzs', 'lpg15OverrideTzs',
+          'ratesOrderFuelSw', 'ratesOrderFuelEn', 'ratesOrderGasSw', 'ratesOrderGasEn',
+          'accountTitleSw', 'accountTitleEn', 'accountBulletsSw', 'accountBulletsEn',
+          'accountCtaSw', 'accountCtaEn', 'promosTitleSw', 'promosTitleEn',
+          'promosLinkSw', 'promosLinkEn'
+        ])
+        && isValidString(c.ratesTitleSw, 1, 60) && isValidString(c.ratesTitleEn, 1, 60)
+        && isValidString(c.ratesPetrolLabel, 1, 48)
+        && isValidString(c.ratesDieselLabel, 1, 48)
+        && isValidString(c.ratesGasLabel, 1, 48)
+        && isNonNegNumber(c.petrolOverrideTzs)
+        && isNonNegNumber(c.dieselOverrideTzs)
+        && isNonNegNumber(c.lpg15OverrideTzs)
+        && isValidString(c.ratesOrderFuelSw, 1, 40) && isValidString(c.ratesOrderFuelEn, 1, 40)
+        && isValidString(c.ratesOrderGasSw, 1, 40) && isValidString(c.ratesOrderGasEn, 1, 40)
+        && isValidString(c.accountTitleSw, 1, 64) && isValidString(c.accountTitleEn, 1, 64)
+        && c.accountBulletsSw is list && c.accountBulletsSw.size() >= 1 && c.accountBulletsSw.size() <= 6 && c.accountBulletsSw[0] is string
+        && c.accountBulletsEn is list && c.accountBulletsEn.size() >= 1 && c.accountBulletsEn.size() <= 6 && c.accountBulletsEn[0] is string
+        && isValidString(c.accountCtaSw, 1, 40) && isValidString(c.accountCtaEn, 1, 40)
+        && isValidString(c.promosTitleSw, 1, 60) && isValidString(c.promosTitleEn, 1, 60)
+        && isValidString(c.promosLinkSw, 1, 40) && isValidString(c.promosLinkEn, 1, 40);
+    }
+
+    function isValidSiteContent(data) {
+      return data.keys().hasAll(['brand', 'hero', 'quickDock', 'about', 'pillars', 'emergency', 'cards', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['brand', 'hero', 'quickDock', 'about', 'pillars', 'emergency', 'cards', 'updatedBy', 'updatedAt'])
+        && isValidSiteBrand(data.brand)
+        && isValidSiteHero(data.hero)
+        && data.quickDock is list && data.quickDock.size() >= 1 && data.quickDock.size() <= 4 && isValidSiteDockItem(data.quickDock[0])
+        && isValidSiteAbout(data.about)
+        && isValidSitePillars(data.pillars)
+        && isValidSiteEmergency(data.emergency)
+        && isValidSiteCards(data.cards)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Users (PII isolated; non-customer roles MUST come from Admin or verified RoleProvision)
@@ -1171,6 +1349,16 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/gas_orders/$(orderId)).data.status == 'delivered';
       allow update: if false;
       allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 31. Public Site Content CMS (Exact doc get for guests/clients; Admin-only edits)
+    match /site_content/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isValidId(docId) && isAdmin() && isValidSiteContent(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isAdmin();
     }
   }
 }

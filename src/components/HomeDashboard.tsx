@@ -14,6 +14,7 @@ import {
   Link2,
   Mail,
   MapPin,
+  Pencil,
   Phone,
   ShieldCheck,
   Store,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { t } from '../i18n/translations';
+import { mergeSiteContent } from '../lib/siteContent';
 import type {
   AppRoute,
   GasOrder,
@@ -32,6 +34,7 @@ import type {
   Product,
   Promotion,
   RewardsAccount,
+  SiteContentConfig,
   Station,
   UserRole,
 } from '../types/oilcom';
@@ -42,6 +45,7 @@ import {
   HomepageSlidesManagerModal,
 } from './HomepageSlidesManager';
 import { formatTzs } from './OilcomBrand';
+import { SiteContentEditorModal } from './SiteContentManager';
 
 interface HomeDashboardProps {
   lang: Language;
@@ -54,6 +58,7 @@ interface HomeDashboardProps {
   stations: Station[];
   homepageSlides?: HomepageSlide[];
   adminHomepageSlides?: HomepageSlide[];
+  siteContent?: Partial<SiteContentConfig> | null;
   onNavigate: (route: AppRoute) => void;
   onOpenAuth?: () => void;
   onRequestEmergencyFuel?: () => void;
@@ -73,12 +78,15 @@ export function HomeDashboard({
   products,
   homepageSlides = [],
   adminHomepageSlides,
+  siteContent,
   onNavigate,
   onOpenAuth,
   onRequestEmergencyFuel,
 }: HomeDashboardProps) {
+  const cms = useMemo(() => mergeSiteContent(siteContent), [siteContent]);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [slidesModalOpen, setSlidesModalOpen] = useState(false);
+  const [cmsModalOpen, setCmsModalOpen] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
   const [headlineBeat, setHeadlineBeat] = useState(0);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
@@ -90,93 +98,30 @@ export function HomeDashboard({
     ) {
       return;
     }
+    const intervalMs = Math.max(2000, Math.min(15000, cms.hero.rotationSeconds * 1000));
     const timer = window.setInterval(() => {
-      setHeadlineBeat((prev) => (prev + 1) % 6);
-    }, 3600);
+      setHeadlineBeat((prev) => prev + 1);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [cms.hero.rotationSeconds]);
 
   const heroHeadline = useMemo(() => {
-    const items =
-      lang === 'sw'
-        ? [
-            {
-              style: 'rise' as const,
-              line1: 'Nishati Bora,',
-              line2: 'Maisha Bora',
-              sub: 'Mafuta safi, mitungi ya O-GAS nyumbani, na vituo vya kisasa karibu nawe kote Tanzania.',
-            },
-            {
-              style: 'curtain' as const,
-              line1: 'Mafuta Safi,',
-              line2: 'Kila Safari',
-              sub: 'Lipia Petroli au Dizeli kwa vocha za QR za papo hapo na huduma za dharura saa 24.',
-            },
-            {
-              style: 'words' as const,
-              line1: 'O-GAS Safi,',
-              line2: 'Hadi Mlangoni',
-              sub: 'Agiza mitungi ya O-GAS 6kg, 15kg au 38kg na ufuatilie usafirishaji mubashara.',
-            },
-            {
-              style: 'flip' as const,
-              line1: 'Skani QR,',
-              line2: 'Lipa Haraka',
-              sub: 'Skani QR kituoni upokee USSD Push ya M-Pesa, Airtel Money au Mixx by Yas papo hapo.',
-            },
-            {
-              style: 'split' as const,
-              line1: 'Pata Zawadi,',
-              line2: 'Kila Ununuzi',
-              sub: 'Kusanya pointi kila unapojaza mafuta au kununua gesi na ubadilishe kuwa vocha.',
-            },
-            {
-              style: 'zoom' as const,
-              line1: 'Huduma Bora,',
-              line2: 'Kote Tanzania',
-              sub: 'Mtandao mpana wa vituo vya kisasa vya OILCOM na mawakala wa O-GAS karibu nawe.',
-            },
-          ]
-        : [
-            {
-              style: 'rise' as const,
-              line1: 'Better Energy,',
-              line2: 'Better Life',
-              sub: 'Clean automotive fuels, doorstep O-GAS cylinders, and modern service stations across Tanzania.',
-            },
-            {
-              style: 'curtain' as const,
-              line1: 'Clean Fuel,',
-              line2: 'Smart Refills',
-              sub: 'Prepay Petrol or Diesel with instant QR vouchers and 24/7 roadside assistance.',
-            },
-            {
-              style: 'words' as const,
-              line1: 'O-GAS Pure,',
-              line2: 'Delivered Fast',
-              sub: 'Order 6kg, 15kg, or 38kg O-GAS cylinders and track live dispatch to your doorstep.',
-            },
-            {
-              style: 'flip' as const,
-              line1: 'Scan & Pay,',
-              line2: 'Instant USSD',
-              sub: 'Scan station QR to confirm with M-Pesa, Airtel Money & Mixx by Yas in seconds.',
-            },
-            {
-              style: 'split' as const,
-              line1: 'Earn Rewards,',
-              line2: 'Every Litre',
-              sub: 'Collect loyalty points on every fuel or O-GAS purchase and redeem instant vouchers.',
-            },
-            {
-              style: 'zoom' as const,
-              line1: 'Modern Stations,',
-              line2: 'Always Near',
-              sub: 'Find trusted OILCOM forecourts, real-time fuel availability, and turn-by-turn routes.',
-            },
-          ];
-    return items[headlineBeat % items.length];
-  }, [lang, headlineBeat]);
+    const list = cms.hero.headlines;
+    const item = list[headlineBeat % list.length] || list[0];
+    return lang === 'sw'
+      ? {
+          style: item.style,
+          line1: item.line1Sw,
+          line2: item.line2Sw,
+          sub: item.subSw,
+        }
+      : {
+          style: item.style,
+          line1: item.line1En,
+          line2: item.line2En,
+          sub: item.subEn,
+        };
+  }, [cms.hero.headlines, lang, headlineBeat]);
 
   const heroSlides = useMemo(() => {
     const active = [...homepageSlides]
@@ -231,7 +176,7 @@ export function HomeDashboard({
     (o) => !['delivered', 'cancelled'].includes(o.status)
   );
 
-  // Pull live catalog rates directly from Firestore products
+  // Pull live catalog rates directly from Firestore products (or Admin CMS overrides if set > 0)
   const livePricing = useMemo(() => {
     const findPrice = (matcher: RegExp, fallback: number) => {
       const match = products.find(
@@ -242,68 +187,65 @@ export function HomeDashboard({
       return match ? match.priceTzs : fallback;
     };
     return {
-      petrol: findPrice(/petrol|super/i, 3150),
-      diesel: findPrice(/diesel/i, 3040),
-      lpg15: findPrice(/15\s*kg|lpg.*15/i, 52000),
+      petrol:
+        cms.cards.petrolOverrideTzs > 0
+          ? cms.cards.petrolOverrideTzs
+          : findPrice(/petrol|super/i, 3150),
+      diesel:
+        cms.cards.dieselOverrideTzs > 0
+          ? cms.cards.dieselOverrideTzs
+          : findPrice(/diesel/i, 3040),
+      lpg15:
+        cms.cards.lpg15OverrideTzs > 0
+          ? cms.cards.lpg15OverrideTzs
+          : findPrice(/15\s*kg|lpg.*15/i, 52000),
     };
-  }, [products]);
+  }, [products, cms.cards.petrolOverrideTzs, cms.cards.dieselOverrideTzs, cms.cards.lpg15OverrideTzs]);
+
+  const dockIconForRoute = (routeKey: AppRoute) => {
+    switch (routeKey) {
+      case 'fuel':
+        return <Fuel className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+      case 'gas':
+        return <Flame className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+      case 'orders':
+        return <Truck className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+      case 'stations':
+        return <MapPin className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+      case 'business':
+        return <Briefcase className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+      case 'admin':
+        return <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+      default:
+        return <Gift className="w-4 h-4 sm:w-5 sm:h-5 text-white" />;
+    }
+  };
 
   const quickDockItems: {
     route: AppRoute;
     title: string;
     subtitle: string;
     icon: React.ReactNode;
-  }[] = [
-    {
-      route: 'fuel',
-      title: lang === 'sw' ? 'Nunua Mafuta' : 'Buy Fuel',
-      subtitle: lang === 'sw' ? 'Petrol, Diesel & Vocha' : 'Petrol, Diesel & Vouchers',
-      icon: <Fuel className="w-4 h-4 sm:w-5 sm:h-5 text-white" />,
-    },
-    {
-      route: 'gas',
-      title: lang === 'sw' ? 'O-GAS Nyumbani' : 'O-GAS Delivery',
-      subtitle: lang === 'sw' ? 'Mitungi 6kg, 15kg & 38kg' : '6kg, 15kg & 38kg Cylinders',
-      icon: <Flame className="w-4 h-4 sm:w-5 sm:h-5 text-white" />,
-    },
-    {
-      route: 'orders',
-      title: lang === 'sw' ? 'Fuatilia Oda' : 'Track Orders',
-      subtitle: activeOrder
-        ? `${activeOrder.orderNumber} · ${activeOrder.status}`
-        : lang === 'sw'
-          ? 'Usafirishaji Mubashara'
-          : 'Live Delivery Status',
-      icon: <Truck className="w-4 h-4 sm:w-5 sm:h-5 text-white" />,
-    },
-    {
-      route: effectiveRole === 'admin' ? 'admin' : 'rewards',
-      title:
-        effectiveRole === 'admin'
-          ? lang === 'sw'
-            ? 'Usimamizi Mkuu'
-            : 'Admin Console'
-          : lang === 'sw'
-            ? 'Zawadi & Pointi'
-            : 'Rewards & Points',
-      subtitle:
-        effectiveRole === 'admin'
-          ? lang === 'sw'
-            ? 'Kituo cha Utawala'
-            : 'System Operations'
-          : isGuest
-            ? lang === 'sw'
-              ? 'Kusanya Pointi Kila Safari'
-              : 'Earn Member Points'
-            : `${points.toLocaleString('en-US')} ${lang === 'sw' ? 'pointi' : 'pts'} · ${rewards?.tier || 'Bronze'}`,
-      icon:
-        effectiveRole === 'admin' ? (
-          <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-        ) : (
-          <Gift className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-        ),
-    },
-  ];
+  }[] = cms.quickDock.map((tile) => {
+    const resolvedRoute: AppRoute =
+      tile.route === 'rewards' && effectiveRole === 'admin' ? 'admin' : tile.route;
+    let subtitle = lang === 'sw' ? tile.subtitleSw : tile.subtitleEn;
+    if (tile.route === 'orders' && activeOrder) {
+      subtitle = `${activeOrder.orderNumber} · ${activeOrder.status}`;
+    } else if (
+      tile.route === 'rewards' &&
+      !isGuest &&
+      effectiveRole !== 'admin'
+    ) {
+      subtitle = `${points.toLocaleString('en-US')} ${lang === 'sw' ? 'pointi' : 'pts'} · ${rewards?.tier || 'Bronze'}`;
+    }
+    return {
+      route: resolvedRoute,
+      title: lang === 'sw' ? tile.titleSw : tile.titleEn,
+      subtitle,
+      icon: dockIconForRoute(resolvedRoute),
+    };
+  });
 
   const allRoleExtras: {
     route: AppRoute;
@@ -523,16 +465,28 @@ export function HomeDashboard({
                 )}
 
                 {effectiveRole === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => setSlidesModalOpen(true)}
-                    className="px-3.5 py-1.5 rounded-full bg-[#F5B800] hover:bg-[#e5aa00] text-[#071A4A] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
-                  >
-                    <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {lang === 'sw' ? 'Weka Picha / Linki' : 'Upload / Link Photo'}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCmsModalOpen(true)}
+                      className="px-3.5 py-1.5 rounded-full bg-white text-[#071A4A] hover:bg-blue-50 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-[#D92027] shrink-0" />
+                      <span>
+                        {lang === 'sw' ? 'Hariri Tovuti Yote' : 'Edit Everything'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSlidesModalOpen(true)}
+                      className="px-3.5 py-1.5 rounded-full bg-[#F5B800] hover:bg-[#e5aa00] text-[#071A4A] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {lang === 'sw' ? 'Weka Picha / Linki' : 'Upload / Link Photo'}
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -542,7 +496,7 @@ export function HomeDashboard({
           <div className="max-w-xl space-y-3 my-auto lg:pl-1">
             <div className="space-y-1.5">
               <p className="text-[10.5px] sm:text-xs font-extrabold uppercase tracking-[0.1em] sm:tracking-[0.14em] text-[#FFD028] whitespace-nowrap truncate">
-                OILCOM TANZANIA · ENERGY FOR A BETTER TOMORROW
+                {lang === 'sw' ? cms.brand.taglineTopSw : cms.brand.taglineTopEn}
               </p>
               <div className="h-[2px] w-32 rounded-full bg-gradient-to-r from-[#D92027] via-[#F5B800] to-transparent hero-bar-sweep" />
             </div>
@@ -646,21 +600,21 @@ export function HomeDashboard({
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
               <button
                 type="button"
-                onClick={() => onNavigate('gas')}
+                onClick={() => onNavigate(cms.hero.ctaPrimaryRoute)}
                 className="min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 rounded-full bg-[#D92027] hover:bg-[#b81b21] border border-white/20 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_18px_rgba(217,32,39,0.4)]"
               >
                 <Flame className="w-4 h-4 text-white shrink-0" />
-                <span>{lang === 'sw' ? 'Agiza O-GAS' : 'Order O-GAS'}</span>
+                <span>{lang === 'sw' ? cms.hero.ctaPrimarySw : cms.hero.ctaPrimaryEn}</span>
                 <ChevronRight className="w-3.5 h-3.5 shrink-0" />
               </button>
 
               <button
                 type="button"
-                onClick={() => onNavigate('stations')}
+                onClick={() => onNavigate(cms.hero.ctaSecondaryRoute)}
                 className="min-h-[44px] sm:min-h-0 px-4 sm:px-5 py-2.5 rounded-full bg-[#072166]/75 hover:bg-[#0B2A6F] backdrop-blur-sm border border-white/60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-md"
               >
                 <MapPin className="w-4 h-4 text-[#FFD028] shrink-0" />
-                <span>{lang === 'sw' ? 'Tazama Vituo' : 'Find Stations'}</span>
+                <span>{lang === 'sw' ? cms.hero.ctaSecondarySw : cms.hero.ctaSecondaryEn}</span>
               </button>
             </div>
           </div>
@@ -781,12 +735,10 @@ export function HomeDashboard({
             <div className="sm:col-span-7 p-4 sm:p-5 flex flex-col justify-between gap-3">
               <div className="space-y-1.5">
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#D92027] dark:text-[#F5B800]">
-                  {lang === 'sw' ? 'Kuhusu OILCOM' : 'About OILCOM'}
+                  {lang === 'sw' ? cms.about.kickerSw : cms.about.kickerEn}
                 </p>
                 <p className="text-xs sm:text-[13px] text-neutral-700 dark:text-neutral-200 leading-relaxed">
-                  {lang === 'sw'
-                    ? 'OILCOM ni kampuni inayoongoza katika sekta ya nishati Tanzania — tukitoa mafuta ya hali ya juu, mitungi ya O-GAS na huduma za haraka 24/7.'
-                    : 'OILCOM is a leading energy enterprise across Tanzania — delivering clean fuels, O-GAS cylinders, and reliable 24/7 service.'}
+                  {lang === 'sw' ? cms.about.summarySw : cms.about.summaryEn}
                 </p>
               </div>
 
@@ -796,7 +748,7 @@ export function HomeDashboard({
                   onClick={() => setAboutModalOpen(true)}
                   className="min-h-[40px] sm:min-h-0 px-4 py-2 rounded-full bg-[#0B2A6F] hover:bg-[#081F54] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
                 >
-                  <span>{lang === 'sw' ? 'Soma Zaidi' : 'Read More'}</span>
+                  <span>{lang === 'sw' ? cms.about.buttonSw : cms.about.buttonEn}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -805,6 +757,7 @@ export function HomeDashboard({
             <div className="sm:col-span-5 relative aspect-[16/9] sm:aspect-auto sm:min-h-full overflow-hidden border-t sm:border-t-0 sm:border-l border-neutral-100 dark:border-blue-950">
               <img
                 src={
+                  cms.about.photoUrl ||
                   (heroSlides.length > 1 ? heroSlides[1].imageUrl : activeSlide?.imageUrl) ||
                   DEFAULT_HERO_TANKER_PHOTO ||
                   DEFAULT_OGAS_SHOWCASE_PHOTO
@@ -825,13 +778,11 @@ export function HomeDashboard({
                   <Target className="w-4 h-4" />
                 </div>
                 <h3 className="font-display font-bold text-sm text-neutral-900 dark:text-white">
-                  {lang === 'sw' ? 'Dhamira Yetu' : 'Our Mission'}
+                  {lang === 'sw' ? cms.pillars.missionTitleSw : cms.pillars.missionTitleEn}
                 </h3>
               </div>
               <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
-                {lang === 'sw'
-                  ? 'Kutoa nishati bora kwa wote, kwa ubora, usalama na huduma ya hali ya juu.'
-                  : 'Delivering quality energy for all through operational safety and reliable service.'}
+                {lang === 'sw' ? cms.pillars.missionBodySw : cms.pillars.missionBodyEn}
               </p>
             </div>
 
@@ -842,13 +793,11 @@ export function HomeDashboard({
                   <Compass className="w-4 h-4" />
                 </div>
                 <h3 className="font-display font-bold text-sm text-neutral-900 dark:text-white">
-                  {lang === 'sw' ? 'Maono Yetu' : 'Our Vision'}
+                  {lang === 'sw' ? cms.pillars.visionTitleSw : cms.pillars.visionTitleEn}
                 </h3>
               </div>
               <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
-                {lang === 'sw'
-                  ? 'Kuwa kampuni bora na yenye kuaminika zaidi ya nishati Afrika Mashariki.'
-                  : 'To be East Africa’s leading and most trusted energy brand.'}
+                {lang === 'sw' ? cms.pillars.visionBodySw : cms.pillars.visionBodyEn}
               </p>
             </div>
 
@@ -859,19 +808,18 @@ export function HomeDashboard({
                   <Award className="w-4 h-4" />
                 </div>
                 <h3 className="font-display font-bold text-sm text-neutral-900 dark:text-white">
-                  {lang === 'sw' ? 'Thamani Zetu' : 'Our Values'}
+                  {lang === 'sw' ? cms.pillars.valuesTitleSw : cms.pillars.valuesTitleEn}
                 </h3>
               </div>
               <ul className="grid grid-cols-2 sm:grid-cols-1 gap-x-3 gap-y-1.5 text-xs text-neutral-700 dark:text-neutral-200">
-                {(lang === 'sw'
-                  ? ['Uaminifu', 'Ubora', 'Ushirikiano', 'Huduma Bora']
-                  : ['Integrity', 'Quality', 'Teamwork', 'Excellence']
-                ).map((val) => (
-                  <li key={val} className="flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-[#D92027] dark:text-[#F5B800] shrink-0" />
-                    <span className="truncate">{val}</span>
-                  </li>
-                ))}
+                {(lang === 'sw' ? cms.pillars.valuesSw : cms.pillars.valuesEn).map(
+                  (val, idx) => (
+                    <li key={`${idx}-${val}`} className="flex items-center gap-1.5">
+                      <Check className="w-3.5 h-3.5 text-[#D92027] dark:text-[#F5B800] shrink-0" />
+                      <span className="truncate">{val}</span>
+                    </li>
+                  )
+                )}
               </ul>
             </div>
           </div>
@@ -879,7 +827,7 @@ export function HomeDashboard({
       </section>
 
       {/* SECTION 3: Single Focused Emergency Fuel Delivery Callout (Customers & Admin) */}
-      {(effectiveRole === 'customer' || effectiveRole === 'admin') && (
+      {cms.emergency.enabled && (effectiveRole === 'customer' || effectiveRole === 'admin') && (
         <section className="px-3.5 sm:px-6 lg:px-10 py-1.5">
           <div className="rounded-2xl bg-gradient-to-r from-[#9E141A] via-[#D92027] to-[#B0161C] text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
             <div className="flex items-start sm:items-center gap-3 min-w-0">
@@ -888,14 +836,10 @@ export function HomeDashboard({
               </span>
               <div className="min-w-0">
                 <p className="font-display font-bold text-xs sm:text-sm text-white leading-snug">
-                  {lang === 'sw'
-                    ? 'Umeishiwa Mafuta Barabarani? Omba Emergency Fuel Delivery'
-                    : 'Stranded Without Fuel? Request Emergency Fuel Delivery'}
+                  {lang === 'sw' ? cms.emergency.titleSw : cms.emergency.titleEn}
                 </p>
                 <p className="text-[11px] text-red-100/90 leading-snug mt-0.5 sm:truncate">
-                  {lang === 'sw'
-                    ? 'Tuma GPS yako na namba ya gari — mhudumu wa kituo cha OILCOM atakuletea mafuta haraka.'
-                    : 'Share your GPS pin & vehicle plate — the nearest OILCOM station pump attendant dispatches fast.'}
+                  {lang === 'sw' ? cms.emergency.subtitleSw : cms.emergency.subtitleEn}
                 </p>
               </div>
             </div>
@@ -909,7 +853,7 @@ export function HomeDashboard({
               className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 rounded-full bg-[#FFD028] hover:bg-[#f2c31d] text-[#071A4A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
             >
               <span>
-                {lang === 'sw' ? 'Agiza Dharura Sasa' : 'Request Emergency Fuel'}
+                {lang === 'sw' ? cms.emergency.buttonSw : cms.emergency.buttonEn}
               </span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -986,12 +930,12 @@ export function HomeDashboard({
           <div className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xs">
             <div>
               <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white mb-2.5">
-                {lang === 'sw' ? 'Bei Elekezi za Sasa' : 'Current Catalog Rates'}
+                {lang === 'sw' ? cms.cards.ratesTitleSw : cms.cards.ratesTitleEn}
               </h3>
               <div className="divide-y divide-neutral-100 dark:divide-blue-950 text-xs sm:text-sm">
                 <div className="py-2.5 flex items-center justify-between gap-2">
                   <span className="text-neutral-600 dark:text-neutral-300">
-                    Petrol (Unleaded)
+                    {cms.cards.ratesPetrolLabel}
                   </span>
                   <span className="font-mono-num font-bold text-neutral-900 dark:text-white tabular-nums">
                     {formatTzs(livePricing.petrol)}/L
@@ -999,7 +943,7 @@ export function HomeDashboard({
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-2">
                   <span className="text-neutral-600 dark:text-neutral-300">
-                    Diesel (AGO)
+                    {cms.cards.ratesDieselLabel}
                   </span>
                   <span className="font-mono-num font-bold text-neutral-900 dark:text-white tabular-nums">
                     {formatTzs(livePricing.diesel)}/L
@@ -1007,7 +951,7 @@ export function HomeDashboard({
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-2">
                   <span className="text-neutral-600 dark:text-neutral-300">
-                    O-GAS 15kg
+                    {cms.cards.ratesGasLabel}
                   </span>
                   <span className="font-mono-num font-bold text-[#D92027] dark:text-[#F5B800] tabular-nums">
                     {formatTzs(livePricing.lpg15)}
@@ -1022,7 +966,9 @@ export function HomeDashboard({
                 onClick={() => onNavigate('fuel')}
                 className="text-xs font-bold text-[#0B2A6F] dark:text-[#F5B800] hover:underline cursor-pointer inline-flex items-center gap-1"
               >
-                <span>{lang === 'sw' ? 'Agiza Mafuta' : 'Order Fuel'}</span>
+                <span>
+                  {lang === 'sw' ? cms.cards.ratesOrderFuelSw : cms.cards.ratesOrderFuelEn}
+                </span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
               <button
@@ -1030,7 +976,7 @@ export function HomeDashboard({
                 onClick={() => onNavigate('gas')}
                 className="px-3.5 py-1.5 rounded-full bg-[#D92027] hover:bg-[#b81b21] text-white text-xs font-bold cursor-pointer transition-colors"
               >
-                {lang === 'sw' ? 'Agiza O-GAS (6kg–38kg)' : 'Order O-GAS'}
+                {lang === 'sw' ? cms.cards.ratesOrderGasSw : cms.cards.ratesOrderGasEn}
               </button>
             </div>
           </div>
@@ -1041,35 +987,18 @@ export function HomeDashboard({
               <>
                 <div className="space-y-2.5">
                   <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white leading-snug">
-                    {lang === 'sw'
-                      ? 'Akaunti ya Mteja na Biashara'
-                      : 'Customer & Business Account'}
+                    {lang === 'sw' ? cms.cards.accountTitleSw : cms.cards.accountTitleEn}
                   </h3>
                   <ul className="space-y-1.5 text-xs text-neutral-600 dark:text-neutral-300">
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800] shrink-0" />
-                      <span>
-                        {lang === 'sw'
-                          ? 'Agiza mitungi ya O-GAS ikufikie nyumbani'
-                          : 'Order doorstep O-GAS cylinder delivery'}
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800] shrink-0" />
-                      <span>
-                        {lang === 'sw'
-                          ? 'Nunua vocha za mafuta & pakua risiti za PDF'
-                          : 'Buy digital fuel vouchers & download receipts'}
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800] shrink-0" />
-                      <span>
-                        {lang === 'sw'
-                          ? 'Kusanya pointi za OILCOM Rewards kwa kila ununuzi'
-                          : 'Earn OILCOM Rewards points on every purchase'}
-                      </span>
-                    </li>
+                    {(lang === 'sw'
+                      ? cms.cards.accountBulletsSw
+                      : cms.cards.accountBulletsEn
+                    ).map((bullet, idx) => (
+                      <li key={`ab-${idx}`} className="flex items-center gap-2">
+                        <Check className="w-3.5 h-3.5 text-[#0B2A6F] dark:text-[#F5B800] shrink-0" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
                   </ul>
                 </div>
                 {onOpenAuth && (
@@ -1079,7 +1008,7 @@ export function HomeDashboard({
                       onClick={onOpenAuth}
                       className="w-full sm:w-auto px-4 py-2 rounded-full bg-[#0B2A6F] hover:bg-[#092259] text-white text-xs font-bold cursor-pointer transition-colors"
                     >
-                      {lang === 'sw' ? 'Fungua Akaunti Bure' : 'Create Free Account'}
+                      {lang === 'sw' ? cms.cards.accountCtaSw : cms.cards.accountCtaEn}
                     </button>
                   </div>
                 )}
@@ -1144,14 +1073,14 @@ export function HomeDashboard({
           <div className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#0E172E] border border-neutral-200 dark:border-blue-950 p-4 sm:p-5 flex flex-col justify-start gap-3 shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display font-bold text-base text-neutral-900 dark:text-white">
-                {lang === 'sw' ? 'Promosheni & Rewards' : 'Promotions & Rewards'}
+                {lang === 'sw' ? cms.cards.promosTitleSw : cms.cards.promosTitleEn}
               </h3>
               <button
                 type="button"
                 onClick={() => onNavigate('rewards')}
                 className="text-xs font-semibold text-[#0B2A6F] dark:text-[#F5B800] hover:underline cursor-pointer whitespace-nowrap"
               >
-                {t(lang, 'viewRewards')}
+                {lang === 'sw' ? cms.cards.promosLinkSw : cms.cards.promosLinkEn}
               </button>
             </div>
             {promotions.length > 0 ? (
@@ -1191,40 +1120,40 @@ export function HomeDashboard({
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-x-4 sm:gap-y-1.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-display font-bold text-white text-sm sm:text-xs">
-              OILCOM Tanzania Ltd
+              {cms.brand.footerCompany}
             </span>
             <span className="inline-flex items-center gap-1">
               <MapPin className="w-3.5 h-3.5 text-[#F5B800] shrink-0" />
-              Dar es Salaam, Tanzania
+              {cms.brand.footerLocation}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <a
-              href="tel:+255736123456"
+              href={`tel:${cms.brand.footerPhone.replace(/[^+\d]/g, '')}`}
               className="inline-flex items-center gap-1 hover:text-[#F5B800]"
             >
               <Phone className="w-3.5 h-3.5 text-[#F5B800] shrink-0" />
-              +255 736 123 456
+              {cms.brand.footerPhone}
             </a>
             <a
-              href="mailto:info@oilcom.co.tz"
+              href={`mailto:${cms.brand.footerEmail}`}
               className="inline-flex items-center gap-1 hover:text-[#F5B800]"
             >
               <Mail className="w-3.5 h-3.5 text-[#F5B800] shrink-0" />
-              info@oilcom.co.tz
+              {cms.brand.footerEmail}
             </a>
           </div>
         </div>
         <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t border-white/10 sm:border-t-0">
           <span className="text-[11px] text-blue-200/70 sm:hidden">
-            Energy for a Better Tomorrow
+            {cms.brand.footerTagline}
           </span>
           <button
             type="button"
             onClick={() => onNavigate('profile')}
             className="font-semibold text-[#F5B800] hover:underline cursor-pointer"
           >
-            {lang === 'sw' ? 'Msaada & Mawasiliano' : 'Support & Contact'}
+            {lang === 'sw' ? cms.brand.footerSupportSw : cms.brand.footerSupportEn}
           </button>
         </div>
       </footer>
@@ -1242,10 +1171,10 @@ export function HomeDashboard({
             <div className="bg-[#0B2A6F] text-white px-5 py-4 flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wide text-[#F5B800]">
-                  Energy for a Better Tomorrow
+                  {cms.about.modalEyebrow}
                 </p>
                 <h3 className="font-display font-bold text-lg">
-                  {lang === 'sw' ? 'Kuhusu OILCOM Tanzania' : 'About OILCOM Tanzania'}
+                  {lang === 'sw' ? cms.about.modalTitleSw : cms.about.modalTitleEn}
                 </h3>
               </div>
               <button
@@ -1260,27 +1189,31 @@ export function HomeDashboard({
 
             <div className="p-5 sm:p-6 space-y-4 text-sm text-neutral-700 dark:text-neutral-200 leading-relaxed">
               <p>
-                {lang === 'sw'
-                  ? 'OILCOM Tanzania Limited inaendesha mtandao mpana wa vituo vya mafuta, vituo vya ujazaji na usambazaji wa gesi ya kupikia (O-GAS LPG), vilainishi na usafirishaji wa nishati kote nchini.'
-                  : 'OILCOM Tanzania Limited operates a nationwide network of retail fuel stations, O-GAS cylinder distribution hubs, lubricants supply, and industrial fleet refueling solutions across Tanzania.'}
+                {lang === 'sw' ? cms.about.modalBodySw : cms.about.modalBodyEn}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-blue-950/40 border border-neutral-200 dark:border-blue-900">
                   <p className="font-bold text-[#0B2A6F] dark:text-[#F5B800] mb-1">
-                    {lang === 'sw' ? 'Bidhaa Kuu' : 'Core Products'}
+                    {lang === 'sw'
+                      ? cms.about.modalProductsTitleSw
+                      : cms.about.modalProductsTitleEn}
                   </p>
                   <p className="text-neutral-600 dark:text-neutral-300">
-                    Super Petrol, Automotive Diesel, Kerosene, O-GAS (6kg, 15kg, 38kg), na Vilainishi.
+                    {lang === 'sw'
+                      ? cms.about.modalProductsBodySw
+                      : cms.about.modalProductsBodyEn}
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-blue-950/40 border border-neutral-200 dark:border-blue-900">
                   <p className="font-bold text-[#0B2A6F] dark:text-[#F5B800] mb-1">
-                    {lang === 'sw' ? 'Huduma za Kidijitali' : 'Digital Services'}
+                    {lang === 'sw'
+                      ? cms.about.modalServicesTitleSw
+                      : cms.about.modalServicesTitleEn}
                   </p>
                   <p className="text-neutral-600 dark:text-neutral-300">
                     {lang === 'sw'
-                      ? 'Uagizaji mtandaoni, ramani ya vituo 2D/3D, na mfumo wa zawadi wa OILCOM Rewards.'
-                      : 'Online ordering, 2D/3D station locator, and instant OILCOM Rewards QR loyalty points.'}
+                      ? cms.about.modalServicesBodySw
+                      : cms.about.modalServicesBodyEn}
                   </p>
                 </div>
               </div>
@@ -1318,6 +1251,17 @@ export function HomeDashboard({
           lang={lang}
           slides={adminHomepageSlides ?? homepageSlides}
           onClose={() => setSlidesModalOpen(false)}
+        />
+      )}
+
+      {/* Admin Full-Site Content CMS Editor Modal */}
+      {effectiveRole === 'admin' && (
+        <SiteContentEditorModal
+          open={cmsModalOpen}
+          lang={lang}
+          siteContent={siteContent}
+          homepageSlides={adminHomepageSlides ?? homepageSlides}
+          onClose={() => setCmsModalOpen(false)}
         />
       )}
     </div>
